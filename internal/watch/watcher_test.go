@@ -16,10 +16,37 @@ type fakeClock struct{ t time.Time }
 func (c *fakeClock) now() time.Time          { return c.t }
 func (c *fakeClock) advance(d time.Duration) { c.t = c.t.Add(d) }
 
+// memSeen is an in-memory Seen. The harness keeps one across restarts, the
+// way the state database outlives the process.
+type memSeen struct {
+	status      map[Key]string // "baseline", "ready" or "twin"
+	failRelease error
+}
+
+func (m *memSeen) Has(k Key) bool { return m.status[k] != "" }
+
+func (m *memSeen) Baseline(keys []Key) error {
+	for _, k := range keys {
+		m.status[k] = "baseline"
+	}
+	return nil
+}
+
+func (m *memSeen) Release(ready Key, twins []Key) error {
+	if m.failRelease != nil {
+		return m.failRelease
+	}
+	m.status[ready] = "ready"
+	for _, k := range twins {
+		m.status[k] = "twin"
+	}
+	return nil
+}
+
 type harness struct {
 	t        *testing.T
 	dir      string
-	state    string
+	seen     *memSeen
 	clock    *fakeClock
 	busy     bool
 	badAudio map[string]bool
@@ -33,7 +60,7 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{
 		t:        t,
 		dir:      t.TempDir(),
-		state:    filepath.Join(t.TempDir(), "seen.json"),
+		seen:     &memSeen{status: make(map[Key]string)},
 		clock:    &fakeClock{t: time.Date(2026, 12, 18, 22, 0, 0, 0, time.UTC)},
 		badAudio: make(map[string]bool),
 	}
@@ -41,15 +68,11 @@ func newHarness(t *testing.T) *harness {
 	return h
 }
 
-// restart simulates the daemon restarting: fresh Watcher, seen set reloaded.
+// restart simulates the daemon restarting: a fresh Watcher, same Seen.
 func (h *harness) restart() {
 	h.t.Helper()
-	seen, err := OpenSeen(h.state)
-	if err != nil {
-		h.t.Fatal(err)
-	}
 	w := New(Config{Dir: h.dir, Extensions: DefaultExtensions, Stable: 5 * time.Second, TwinWindow: h.twin},
-		seen, log.New(io.Discard, "", 0))
+		h.seen, log.New(io.Discard, "", 0))
 	w.now = h.clock.now
 	w.isBusy = func(string) (bool, error) { return h.busy, nil }
 	w.duration = func(path string) (float64, error) {
@@ -189,9 +212,6 @@ func TestFirstRunIgnoresExistingFiles(t *testing.T) {
 	h := newHarness(t)
 	h.write("Old.wav", 1000)
 	h.write("Older.aif", 1000)
-	if !h.w.seen.FirstRun() {
-		t.Fatal("expected first run")
-	}
 	n, err := h.w.Baseline()
 	if err != nil {
 		t.Fatal(err)
@@ -203,17 +223,6 @@ func TestFirstRunIgnoresExistingFiles(t *testing.T) {
 
 	h.write("New.wav", 1000)
 	expect(t, h.poll(10*time.Second), "New.wav")
-}
-
-func TestFirstRunOnEmptyFolderIsRemembered(t *testing.T) {
-	h := newHarness(t)
-	if _, err := h.w.Baseline(); err != nil {
-		t.Fatal(err)
-	}
-	h.restart()
-	if h.w.seen.FirstRun() {
-		t.Fatal("second start still thinks it's the first run")
-	}
 }
 
 func TestRestartDoesNotReReport(t *testing.T) {
@@ -319,9 +328,24 @@ func TestTwinPrefersMP3AndMarksBothSeen(t *testing.T) {
 	expect(t, h.poll(8*time.Second))
 	expect(t, h.scan(), "Song.mp3") // t=16
 	expect(t, h.poll(20*time.Second))
+	wav := Key{Path: h.path("Song.wav"), Size: 100, ModTime: modTime(t, h.path("Song.wav"))}
+	mp3 := Key{Path: h.path("Song.mp3"), Size: 10, ModTime: modTime(t, h.path("Song.mp3"))}
+	if h.seen.status[mp3] != "ready" || h.seen.status[wav] != "twin" {
+		t.Fatalf("status = %v", h.seen.status)
+	}
 
 	h.restart()
 	expect(t, h.poll(30*time.Second))
+}
+
+func TestReleaseFailureRetriesNextPoll(t *testing.T) {
+	h := newHarness(t)
+	h.seen.failRelease = errors.New("disk full")
+	h.write("Song.wav", 100)
+	expect(t, h.poll(20*time.Second))
+	h.seen.failRelease = nil
+	expect(t, h.scan(), "Song.wav")
+	expect(t, h.poll(20*time.Second))
 }
 
 func TestTwinMP3ReadyFirst(t *testing.T) {

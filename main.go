@@ -1,7 +1,11 @@
 // Command bouncebox watches Logic's bounce folder and, once per finished
 // bounce, converts it, uploads it to S3 under a random key, publishes the
 // updated catalog.json and sends a tap-to-play notification through ntfy.
-// It prints "ready: <file> -> <key>" per bounce.
+// It prints "ready: <file> -> <key>" per bounce once all of that is done.
+//
+// Every bounce is queued in a SQLite database before any of that starts,
+// and each step is saved as it finishes, so a failure (offline, asleep,
+// disk full) or a crash is retried with backoff instead of dropping it.
 //
 // -test-notify sends the notification for the newest version in the catalog
 // and exits, to check the ntfy setup without bouncing.
@@ -25,6 +29,7 @@ import (
 	"bouncebox/internal/convert"
 	"bouncebox/internal/notify"
 	"bouncebox/internal/pipeline"
+	"bouncebox/internal/state"
 	"bouncebox/internal/store"
 	"bouncebox/internal/watch"
 )
@@ -38,7 +43,7 @@ func main() {
 	dir := flag.String("dir", filepath.Join(home, "Music", "Logic", "Bounces"), "folder Logic bounces into")
 	interval := flag.Duration("interval", 2*time.Second, "how often to poll the folder")
 	stable := flag.Duration("stable", 5*time.Second, "how long size and mtime must be unchanged")
-	state := flag.String("state", filepath.Join(support, "seen.json"), "seen-set file")
+	statePath := flag.String("state", filepath.Join(support, "state.db"), "state database (seen files and retry queue)")
 	twin := flag.Duration("twin", 10*time.Second, "how long a ready file waits for a same-name twin (WAV+MP3)")
 	work := flag.String("work", filepath.Join(home, "Library", "Caches", "bouncebox"), "folder for converted files")
 	cfgPath := flag.String("config", filepath.Join(support, "config.yaml"), "config file (artists, aliases, S3)")
@@ -119,18 +124,19 @@ func main() {
 	if fi, err := os.Stat(*dir); err != nil || !fi.IsDir() {
 		logger.Fatalf("watch folder %s is not a directory: %v", *dir, err)
 	}
-	seen, err := watch.OpenSeen(*state)
+	db, err := state.Open(*statePath)
 	if err != nil {
-		logger.Fatalf("open seen set: %v", err)
+		logger.Fatalf("%v", err)
 	}
+	defer db.Close()
 	w := watch.New(watch.Config{
 		Dir:        *dir,
 		Extensions: watch.DefaultExtensions,
 		Stable:     *stable,
 		TwinWindow: *twin,
-	}, seen, logger)
+	}, db, logger)
 
-	if seen.FirstRun() {
+	if db.FirstRun() {
 		n, err := w.Baseline()
 		if err != nil {
 			logger.Fatalf("baseline: %v", err)
@@ -138,7 +144,14 @@ func main() {
 		logger.Printf("first run: recorded %d existing files as already seen", n)
 	}
 
-	// Catch up if the last run's catalog publish failed.
+	// A restart retries the whole queue now rather than after its backoff.
+	if n, err := db.RetryNow(); err != nil {
+		logger.Printf("state: %v", err)
+	} else if n > 0 {
+		logger.Printf("retry queue: %s left from the last run", bounces(n))
+	}
+
+	// Catch up in case the catalog in S3 is behind the local one.
 	if st != nil {
 		if err := pipe.Publish(ctx); err != nil {
 			logger.Printf("%v", err)
@@ -146,18 +159,35 @@ func main() {
 	}
 
 	logger.Printf("watching %s every %s (stable after %s, twin window %s)", *dir, *interval, *stable, *twin)
-	w.Run(ctx, *interval, func(k watch.Key) {
-		// TODO(night 6): on error the bounce is already marked seen, so it
-		// isn't retried; the SQLite retry queue fixes that.
-		up, err := pipe.Process(ctx, k.Path)
-		if err != nil {
-			logger.Printf("%v", err)
+	last := time.Now().Round(0) // wall clock: it keeps counting while the Mac sleeps
+	w.Run(ctx, *interval, func() {
+		// A long gap between polls means the Mac slept (or the loop was
+		// stuck). The network may be back, so retry now, not after the
+		// backoff that built up while it was away.
+		if gap := time.Now().Round(0).Sub(last); gap > *interval+wakeGap {
+			if n, err := db.RetryNow(); err != nil {
+				logger.Printf("state: %v", err)
+			} else if n > 0 {
+				logger.Printf("woke after %s: retrying %s now", gap.Round(time.Second), bounces(n))
+			}
 		}
-		if up != nil {
-			fmt.Printf("ready: %s -> %s\n", k.Path, up.Key)
+		for _, j := range pipe.Work(ctx, db) {
+			fmt.Printf("ready: %s -> %s\n", j.Key.Path, j.S3Key)
 		}
+		last = time.Now().Round(0)
 	})
 }
+
+func bounces(n int) string {
+	if n == 1 {
+		return "1 bounce"
+	}
+	return fmt.Sprintf("%d bounces", n)
+}
+
+// wakeGap is how much longer than the poll interval a gap must be to count
+// as a wake from sleep.
+const wakeGap = time.Minute
 
 // sendTestNotification notifies about the most recently uploaded version.
 func sendTestNotification(ctx context.Context, pipe *pipeline.Pipeline) error {

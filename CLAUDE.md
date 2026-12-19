@@ -17,25 +17,31 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   a real bounce uploaded as `songs/<random>.m4a`, with `audio/mp4`, SSE on and no Content-Disposition. The S3
   catalog matched the local one byte for byte, `Cache-Control: no-cache` was set, an unsigned request got 403,
   and the downloaded file played back with the right duration. The daemon hasn't run on the real bounce folder yet.
-- **Night 5 (ntfy): code done; the real push is untested until the topic is in config.yaml.** Each upload sends
-  `<title> (<variant>) · v<version>` / `<artist> · Tap to play…`, and the tap opens a 15-minute presigned
-  S3 link. A real presigned link from the bucket was checked: no-credentials GET returned 206 audio/mp4, and a
-  tampered signature got 403. To check the push: add `ntfy.topic`, then `go run . -test-notify`.
+- **Night 5 (ntfy): done.** The real push was verified Dec 19 with `-test-notify`: it arrived on the phone, and
+  tapping it played the song straight from S3. Each upload sends `<title> (<variant>) · v<version>` /
+  `<artist> · Tap to play…`, and the tap opens a 15-minute presigned S3 link (a tampered signature gets 403).
   `bouncebox://sync` is unused until the app exists.
-- Known gap (night 6): any failure after a bounce is ready (convert, upload, publish) is logged and the
-  bounce isn't retried, because it's already marked seen. A failed catalog publish does catch up on the next
-  change or restart. A crash between the song upload and the catalog save leaves an orphan object.
-- Next: real `-test-notify` check, then nights 6–7 (SQLite state + retry queue, launchd, hardening).
+- **Night 6 (SQLite state + retry queue): done.** `state.db` replaced `seen.json`. A bounce is queued in the
+  same transaction that marks it seen, and each step is saved as it finishes. A failure is retried with backoff
+  (30s doubling to a 1h cap, never dropped), and a restart or a wake from sleep retries right away and starts the backoff over. The S3 key is
+  saved before the upload, so a retry overwrites the same object: no orphans. Checked end to end on a scratch
+  folder (real lsof/afinfo/afconvert, no S3): a forced catalog-save failure was retried and finished after a restart.
+  The wake retry hasn't been seen under a real sleep yet.
+- Next: night 7 (launchd plist, log file, sleep and Wi-Fi tests, launchd reading the Music folder).
 
 ## Layout
-- `main.go`: flags, config, first-run baseline, signal handling, wiring. Prints `ready: <bounce> -> <S3 key>` to
-  stdout per upload; logs go to stderr. Without a local catalog it starts from the S3 one, and is fatal if it
+- `main.go`: flags, config, first-run baseline, signal handling, wiring, and the poll loop: scan, then
+  `Pipeline.Work` on the queue. It calls `RetryNow` at startup and after a poll gap longer than interval + 1 min
+  (the Mac slept). Prints `ready: <bounce> -> <S3 key>` to stdout once a bounce is fully delivered; logs go to stderr. Without a local catalog it starts from the S3 one, and is fatal if it
   can't read it, so it never publishes an empty catalog over the phone's library.
 - `internal/config/`: loads `config.yaml` (artists, aliases, optional S3 and ntfy). Unknown keys are errors. The format
   is in `config.example.yaml` (fake names).
-- `internal/pipeline/`: one bounce: parse → convert → upload `songs/<32 hex>` → add to catalog → save locally
-  → publish → notify. The song goes up before the catalog that points at it. Notification failures don't undo
-  the upload. Unparseable names go to the catalog's `unsorted` list. `Message()` builds the notification text.
+- `internal/pipeline/`: `Work` takes each due job through its steps, saving after each: `pending` (parse,
+  convert, choose and save the S3 key, upload `songs/<32 hex>`) → `uploaded` (add to catalog, save locally) →
+  `cataloged` (publish and notify, each tracked separately so a retry redoes only what failed) → `done`. Every
+  step is safe to repeat, because a crash can land between its effect and its save. Names are re-parsed at each
+  step rather than stored. A file that changed or vanished before upload becomes `gone` (a re-bounce is its own
+  job). Unparseable names go to the catalog's `unsorted` list. `Message()` builds the notification text.
 - `internal/notify/`: ntfy client. It uses the JSON API (posted to the server root), so non-ASCII titles work and
   the topic never appears in a URL or error message.
 - `internal/catalog/`: catalog.json model (format in `docs/PLAN.md`). The local file is the source of truth.
@@ -43,12 +49,16 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - `internal/store/`: `Store` interface; `S3` (SDK v2) and `Mem` (tests). Tests run the real SDK against an httptest fake.
 - `internal/watch/watcher.go`: poll loop. `Scan()` does one poll and returns the keys that became ready.
   Twin grouping lives here too: a ready file is held for `TwinWindow` (and while a same-name twin is still being written),
-  then one file per name is reported (m4a > mp3 > uncompressed) and all of them are marked seen. Held files
-  aren't in the seen set yet, so a restart rediscovers them instead of dropping them.
+  then `Seen.Release(best, twins)` queues one file per name (m4a > mp3 > uncompressed) and marks the rest skipped.
+  Held files aren't in `Seen` yet, so a restart rediscovers them instead of dropping them. `Seen` is an interface
+  (state.DB in production, `memSeen` in the tests).
 - `internal/convert/`: `Converter.Convert` runs afconvert into a temp dir under `-work`, checks the output's duration
   against the source's, and cleans up on failure. .m4a/.mp3 bounces pass through unchanged. `Result.Cleanup()` never touches the original.
 - `internal/watch/ready.go`: `OpenForWriting` (lsof) and `Duration` (afinfo).
-- `internal/watch/seen.go`: persisted seen set (JSON for now; SQLite replaces it in milestone 6).
+- `internal/state/`: SQLite (`modernc.org/sqlite`, pure Go, no cgo), one row per bounce key. Statuses:
+  `baseline`, `twin`, `gone` and `done` are final; `pending`, `uploaded` and `cataloged` are queued. `Has` is served
+  from an in-memory copy of the keys. WAL mode, so `sqlite3` can read it while the daemon runs:
+  `sqlite3 ~/Library/Application\ Support/bouncebox/state.db "select path, status, attempts, last_error from bounces where status not in ('baseline', 'done')"`.
 - `parser/`: pure filename parser (no I/O). `New(Config)` validates the artists, variants and
   aliases. `Parse(name)` returns the fields, or `OK=false` with a `Reason` (the name isn't uploaded).
   Its tests use real bounce names with the artist and track names faked.
@@ -58,12 +68,12 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 go test ./...                 # unit tests + real lsof/afinfo/afconvert tests (skip if the tools are missing)
 go vet ./... && gofmt -l .
 # try it without touching real state (a config with no s3: section doesn't upload)
-go run . -dir /tmp/b -state /tmp/b-seen.json -work /tmp/b-work -catalog /tmp/b-catalog.json -config /tmp/b-config.yaml
+go run . -dir /tmp/b -state /tmp/b-state.db -work /tmp/b-work -catalog /tmp/b-catalog.json -config /tmp/b-config.yaml
 go run .                      # watches ~/Music/Logic/Bounces
 go run . -test-notify         # push the newest catalog version to the phone, then exit
 ```
 Defaults: `-dir ~/Music/Logic/Bounces`, `-interval 2s`, `-stable 5s`, `-twin 10s`, `-work ~/Library/Caches/bouncebox`,
-and in `~/Library/Application Support/bouncebox/`: `-config config.yaml` (required), `-state seen.json`, `-catalog catalog.json`.
+and in `~/Library/Application Support/bouncebox/`: `-config config.yaml` (required), `-state state.db`, `-catalog catalog.json`.
 
 ## Rules (from the plan; don't regress these)
 - **Poll with `os.ReadDir`, not fsnotify.** kqueue holds a handle on every file

@@ -117,7 +117,7 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - **Uploader:** AWS SDK for Go v2; key `songs/<random-id>.m4a`; Content-Type `audio/mp4`; no Content-Disposition. Bucket: Block Public Access on, encryption on. **No auto-expire lifecycle rule on songs**, since the player library depends on them (the catalog can be pruned deliberately later).
 - **Credentials:** write user (PutObject/GetObject on `songs/*` and `catalog.json`, plus ListBucket) for the Mac in `~/.aws/credentials`, named by `s3.profile` in `config.yaml`; separate read-only user for the phone. Never in the repo. Policies: `docs/aws-setup.md`.
 - **Notifier:** ntfy JSON publish (topic in the body, not the URL); title `<title> (<variant>) · v<version>`, body `<artist> · Tap to play…` (or `New bounce HH:MM` with `hide_names`); `click` = 15-min presigned URL. It becomes `bouncebox://sync` once the app exists.
-- **State store:** SQLite in `~/Library/Application Support/bouncebox/`: status (pending, uploaded, cataloged, notified), parsed fields, S3 key, timestamps. Retry queue on wake and restart.
+- **State store:** SQLite `state.db` in `~/Library/Application Support/bouncebox/`, one row per bounce key: status (`pending` → `uploaded` → `cataloged` → `done`; also `baseline`, `twin`, `gone`), S3 key (saved before the upload), version ID, duration, bytes, published/notified flags, attempts, next try, last error, timestamps. Parsed fields aren't stored: the parser is pure, so each step re-parses the name. Retries back off from 30s to 1h with no give-up; restart and wake retry right away and start the backoff over (Wi-Fi is often still reconnecting at that first retry).
 - **Running:** LaunchAgent plist (RunAtLoad, KeepAlive, EnvironmentVariables); log at `~/Library/Logs/bouncebox.log`.
 - **Config:** `config.yaml` (gitignored): watch dir, extensions, stability seconds, artists list, variant tags, bucket, region, profile, topic, bitrate.
 
@@ -128,8 +128,9 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - **✅ Night 2: parser.** Pure Go package (`parser/`) with table-driven tests built from all 37 real filenames (names faked), plus artist and title aliases. Checked against the real bounce folder.
 - **✅ Night 3: convert.** afconvert to .m4a (output duration checked, temp dir cleaned up on failure); twin grouping in the watcher. Real WAV: 42 MB → 5.0 MB in about 1s. The WAV+MP3 bounce itself is still untraced.
 - **✅ Night 4: S3 + catalog.** Bucket, two IAM users, upload with a random key, catalog.json written atomically. Setup: `scripts/aws-setup.sh` (see `docs/aws-setup.md`). First real upload verified Dec 19.
-- **Night 5: notify.** ntfy push with the song name (opt-out) and a 15-min presigned play link; `-test-notify` to check it. Code done; a real presigned link was verified. Still to do: the real push to the phone. Later: test whether `Click: bouncebox://sync` opens the app (once it exists).
-- **Nights 6–7: harden.** SQLite state and retry queue, launchd plist, logging, sleep and Wi-Fi tests, check that launchd can read the Music folder.
+- **✅ Night 5: notify.** ntfy push with the song name (opt-out) and a 15-min presigned play link; `-test-notify` to check it. The real push was verified Dec 19: tapping it played the song from S3. Later: test whether `Click: bouncebox://sync` opens the app (once it exists).
+- **✅ Night 6: state + retry queue.** `state.db` (SQLite) replaces `seen.json`. Bounces are queued when they're marked seen, every step is saved, and failures retry with backoff (30s → 1h cap, never dropped). A restart or wake retries at once. The S3 key is saved before the upload, so retries can't orphan objects.
+- **Night 7: run and harden.** launchd plist, log file, sleep and Wi-Fi tests (including the wake retry), check that launchd can read the Music folder.
 
 **iPhone player** (decide on the $99 developer account before starting)
 - **P1: play one file.** Xcode project; play a bundled m4a; background audio; lock-screen controls. Proves the hardest iOS parts first.

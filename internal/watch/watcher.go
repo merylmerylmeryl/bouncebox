@@ -55,12 +55,23 @@ func twinRank(path string) int {
 
 func stem(path string) string { return strings.TrimSuffix(path, filepath.Ext(path)) }
 
+// Seen is the persistent record of files the watcher has handled
+// (state.DB). A file in it is never reported again.
+type Seen interface {
+	Has(Key) bool
+	// Baseline records files that predate the first run.
+	Baseline(keys []Key) error
+	// Release records a twin group in one step: ready is queued for
+	// upload, and twins are the files skipped in its favor.
+	Release(ready Key, twins []Key) error
+}
+
 // Watcher tracks files across polls. It never holds a file open between
 // polls: each Scan is one os.ReadDir plus a stat per entry.
 type Watcher struct {
 	cfg  Config
 	exts map[string]bool
-	seen *Seen
+	seen Seen
 	log  *log.Logger
 
 	// Swapped out in tests.
@@ -90,7 +101,7 @@ type fileState struct {
 }
 
 // New returns a Watcher that uses lsof and afinfo for the ready check.
-func New(cfg Config, seen *Seen, logger *log.Logger) *Watcher {
+func New(cfg Config, seen Seen, logger *log.Logger) *Watcher {
 	exts := make(map[string]bool, len(cfg.Extensions))
 	for _, e := range cfg.Extensions {
 		exts[strings.ToLower(e)] = true
@@ -117,7 +128,7 @@ func (w *Watcher) Baseline() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := w.seen.Add(keys...); err != nil {
+	if err := w.seen.Baseline(keys); err != nil {
 		return 0, err
 	}
 	return len(keys), nil
@@ -217,8 +228,9 @@ func (w *Watcher) unhold(k Key) {
 }
 
 // release reports one file from each twin group whose window has passed and
-// that has no twin still being written. All of the group's files are marked
-// seen; if that fails, the group is retried next poll.
+// that has no twin still being written. The group is handed to Seen.Release
+// (the best file queued, the rest skipped); if that fails, the group is
+// retried next poll.
 func (w *Watcher) release(now time.Time) []Key {
 	var ready []Key
 	for s, g := range w.held {
@@ -238,15 +250,21 @@ func (w *Watcher) release(now time.Time) []Key {
 				best = k
 			}
 		}
-		if err := w.seen.Add(g.keys...); err != nil {
-			w.log.Printf("seen: %v", err)
+		var twins []Key
+		for _, k := range g.keys {
+			if k != best {
+				twins = append(twins, k)
+			}
+		}
+		if err := w.seen.Release(best, twins); err != nil {
+			w.log.Printf("state: %v", err)
 			continue
 		}
 		for _, k := range g.keys {
 			delete(w.heldKeys, k)
-			if k != best {
-				w.log.Printf("twin: skipping %s, keeping %s", filepath.Base(k.Path), filepath.Base(best.Path))
-			}
+		}
+		for _, k := range twins {
+			w.log.Printf("twin: skipping %s, keeping %s", filepath.Base(k.Path), filepath.Base(best.Path))
 		}
 		delete(w.held, s)
 		ready = append(ready, best)
@@ -266,15 +284,16 @@ func (w *Watcher) twinInProgress(s string) string {
 	return ""
 }
 
-// Run scans every interval until ctx is done, calling onReady for each
-// finished file. Scan errors are logged (once per distinct error) and the
-// loop keeps going, so a missing folder or a wake from sleep isn't fatal.
-func (w *Watcher) Run(ctx context.Context, interval time.Duration, onReady func(Key)) {
+// Run scans every interval until ctx is done, calling afterScan after
+// every scan; ready files are already queued in Seen by then. Scan errors
+// are logged (once per distinct error) and the loop keeps going, so a
+// missing folder or a wake from sleep isn't fatal.
+func (w *Watcher) Run(ctx context.Context, interval time.Duration, afterScan func()) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	var lastErr string
 	for {
-		ready, err := w.Scan()
+		_, err := w.Scan()
 		if err != nil {
 			if err.Error() != lastErr {
 				w.log.Printf("scan: %v", err)
@@ -283,9 +302,7 @@ func (w *Watcher) Run(ctx context.Context, interval time.Duration, onReady func(
 		} else {
 			lastErr = ""
 		}
-		for _, k := range ready {
-			onReady(k)
-		}
+		afterScan()
 		select {
 		case <-ctx.Done():
 			return
