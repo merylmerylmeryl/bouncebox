@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
@@ -31,6 +32,9 @@ type Store interface {
 	Put(ctx context.Context, key string, data []byte, contentType string) error
 	// Get returns an object, or ErrNotFound.
 	Get(ctx context.Context, key string) ([]byte, error)
+	// Presign returns a URL that downloads key without credentials until
+	// ttl passes. It doesn't contact S3.
+	Presign(ctx context.Context, key string, ttl time.Duration) (string, error)
 }
 
 // S3 is a Store backed by one bucket.
@@ -140,6 +144,15 @@ func (s *S3) Get(ctx context.Context, key string) ([]byte, error) {
 	return io.ReadAll(out.Body)
 }
 
+func (s *S3) Presign(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	req, err := s3.NewPresignClient(s.client).PresignGetObject(ctx,
+		&s3.GetObjectInput{Bucket: &s.bucket, Key: &key}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", fmt.Errorf("store: presign %s: %w", key, err)
+	}
+	return req.URL, nil
+}
+
 // Mem is an in-memory Store for tests and dry runs.
 type Mem struct {
 	mu      sync.Mutex
@@ -184,6 +197,10 @@ func (m *Mem) Get(_ context.Context, key string) ([]byte, error) {
 		return nil, ErrNotFound
 	}
 	return append([]byte(nil), o.Data...), nil
+}
+
+func (m *Mem) Presign(_ context.Context, key string, ttl time.Duration) (string, error) {
+	return fmt.Sprintf("mem://%s?expires=%s", key, ttl), nil
 }
 
 // Keys lists the stored keys, sorted.

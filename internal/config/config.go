@@ -1,4 +1,4 @@
-// Package config loads config.yaml: the artist list, aliases and S3
+// Package config loads config.yaml: the artist list, aliases, S3 and ntfy
 // settings. The file is personal and gitignored; config.example.yaml in the
 // repo shows the format.
 package config
@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -21,6 +23,7 @@ type Config struct {
 	ArtistAliases map[string]string `yaml:"artist_aliases"`
 	TitleAliases  []TitleAlias      `yaml:"title_aliases"`
 	S3            S3                `yaml:"s3"`
+	Ntfy          Ntfy              `yaml:"ntfy"`
 }
 
 type TitleAlias struct {
@@ -36,6 +39,23 @@ type S3 struct {
 	Region  string `yaml:"region"`
 	Profile string `yaml:"profile"` // named profile in ~/.aws/credentials
 }
+
+// Ntfy is optional: with no topic, nothing is sent. The topic is the only
+// thing protecting the notifications, so keep it long and random.
+type Ntfy struct {
+	Server     string        `yaml:"server"`      // default https://ntfy.sh
+	Topic      string        `yaml:"topic"`       // secret: anyone who knows it can subscribe
+	HideNames  bool          `yaml:"hide_names"`  // true: "New bounce HH:MM" instead of the song name
+	LinkExpiry time.Duration `yaml:"link_expiry"` // how long the play link works; default 15m, max 7 days
+}
+
+const (
+	DefaultNtfyServer = "https://ntfy.sh"
+	DefaultLinkExpiry = 15 * time.Minute
+	maxLinkExpiry     = 7 * 24 * time.Hour // S3's limit for presigned URLs
+)
+
+var topicRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // Load reads and checks the config file. Unknown keys are errors, so a typo
 // fails at startup instead of being ignored.
@@ -66,6 +86,20 @@ func parse(data []byte) (*Config, error) {
 	}
 	if c.S3.Bucket != "" && c.S3.Region == "" {
 		return nil, errors.New("s3: region is required when bucket is set")
+	}
+	if c.Ntfy.Topic != "" {
+		if !topicRe.MatchString(c.Ntfy.Topic) {
+			return nil, errors.New("ntfy: topic must be 1-64 letters, digits, - or _")
+		}
+		if c.Ntfy.Server == "" {
+			c.Ntfy.Server = DefaultNtfyServer
+		}
+		if c.Ntfy.LinkExpiry == 0 {
+			c.Ntfy.LinkExpiry = DefaultLinkExpiry
+		}
+		if c.Ntfy.LinkExpiry < time.Minute || c.Ntfy.LinkExpiry > maxLinkExpiry {
+			return nil, fmt.Errorf("ntfy: link_expiry must be between 1m and 168h, got %s", c.Ntfy.LinkExpiry)
+		}
 	}
 	return &c, nil
 }

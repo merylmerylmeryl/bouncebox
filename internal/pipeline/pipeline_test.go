@@ -15,6 +15,7 @@ import (
 
 	"bouncebox/internal/catalog"
 	"bouncebox/internal/convert"
+	"bouncebox/internal/notify"
 	"bouncebox/internal/store"
 	"bouncebox/parser"
 )
@@ -280,5 +281,126 @@ func TestRebounceSameVersionReplacesEntry(t *testing.T) {
 	}
 	if !strings.Contains(h.logs.String(), "old object "+first.Key) {
 		t.Errorf("logs = %s", h.logs.String())
+	}
+}
+
+type fakeNotifier struct {
+	sent []notify.Message
+	err  error
+}
+
+func (f *fakeNotifier) Send(_ context.Context, m notify.Message) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.sent = append(f.sent, m)
+	return nil
+}
+
+func (h *harness) withNotifier() *fakeNotifier {
+	n := &fakeNotifier{}
+	h.p.Notifier = n
+	h.p.LinkExpiry = 15 * time.Minute
+	h.p.Loc = time.UTC
+	return n
+}
+
+func TestNotifiesWithSongName(t *testing.T) {
+	h := newHarness(t)
+	n := h.withNotifier()
+	up, err := h.p.Process(context.Background(), h.bounce("111 nova kite - u never call ;( - no vox - v1.6 12-09-26.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(n.sent) != 1 {
+		t.Fatalf("sent %d notifications", len(n.sent))
+	}
+	m := n.sent[0]
+	if m.Title != "u never call ;( (no vox) · v1.6" {
+		t.Errorf("title = %q", m.Title)
+	}
+	if m.Body != "Nova Kite · Tap to play. The link works for 15 min." {
+		t.Errorf("body = %q", m.Body)
+	}
+	if m.Click != "mem://"+up.Key+"?expires=15m0s" {
+		t.Errorf("click = %q", m.Click)
+	}
+	if !strings.Contains(h.logs.String(), "notified: u never call ;(") {
+		t.Errorf("logs = %s", h.logs.String())
+	}
+}
+
+func TestHideNamesKeepsSongOutOfNotification(t *testing.T) {
+	h := newHarness(t)
+	n := h.withNotifier()
+	h.p.HideNames = true
+	if _, err := h.p.Process(context.Background(), h.bounce("111 nova kite - PAPER MOON - v3.1 12-17-26.wav")); err != nil {
+		t.Fatal(err)
+	}
+	m := n.sent[0]
+	if m.Title != "New bounce 22:41" || m.Body != "Tap to play. The link works for 15 min." {
+		t.Errorf("message = %+v", m)
+	}
+	all := strings.ToLower(m.Title + m.Body + m.Click)
+	for _, leak := range []string{"paper", "moon", "nova", "kite", "3.1"} {
+		if strings.Contains(all, leak) {
+			t.Errorf("notification contains %q: %+v", leak, m)
+		}
+	}
+}
+
+func TestNoNotificationWithoutUpload(t *testing.T) {
+	h := newHarness(t)
+	n := h.withNotifier()
+	h.p.Process(context.Background(), h.bounce("vox - MAIN #31.aif"))
+	h.store.Fail = func(key string) error { return errors.New("network down") }
+	h.p.Process(context.Background(), h.bounce("111 nova kite - PAPER MOON - v3.1 12-17-26.wav"))
+	if len(n.sent) != 0 {
+		t.Errorf("sent %+v", n.sent)
+	}
+}
+
+func TestNotifyFailureStillUploadsAndPublishes(t *testing.T) {
+	h := newHarness(t)
+	n := h.withNotifier()
+	n.err = errors.New("ntfy: HTTP 429")
+	up, err := h.p.Process(context.Background(), h.bounce("111 nova kite - PAPER MOON - v3.1 12-17-26.wav"))
+	if up == nil || err == nil || !strings.Contains(err.Error(), "429") {
+		t.Fatalf("Process = %+v, %v", up, err)
+	}
+	if c := h.published(); len(c.Tracks) != 1 {
+		t.Errorf("catalog not published: %+v", c)
+	}
+}
+
+func TestNotifiesEvenIfCatalogPublishFails(t *testing.T) {
+	h := newHarness(t)
+	n := h.withNotifier()
+	h.store.Fail = func(key string) error {
+		if key == CatalogKey {
+			return errors.New("network blip")
+		}
+		return nil
+	}
+	if _, err := h.p.Process(context.Background(), h.bounce("111 nova kite - PAPER MOON - v3.1 12-17-26.wav")); err == nil {
+		t.Fatal("want the publish error")
+	}
+	if len(n.sent) != 1 {
+		t.Errorf("sent %d notifications, want 1", len(n.sent))
+	}
+}
+
+func TestHumanDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		15 * time.Minute: "15 min",
+		time.Hour:        "1 hour",
+		3 * time.Hour:    "3 hours",
+		24 * time.Hour:   "1 day",
+		168 * time.Hour:  "7 days",
+		90 * time.Second: "1m30s",
+	} {
+		if got := humanDuration(d); got != want {
+			t.Errorf("humanDuration(%s) = %q, want %q", d, got, want)
+		}
 	}
 }

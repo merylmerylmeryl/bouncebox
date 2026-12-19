@@ -27,7 +27,8 @@ Logic Pro ──bounce──> ~/Music/Logic/Bounces/
    5. convert → AAC .m4a (afconvert)
    6. upload audio → private S3, key songs/<random-id>.m4a
    7. update catalog.json in S3 (all tracks + versions + song names)
-   8. ntfy push: generic title, Click opens the app
+   8. ntfy push: song title (or generic, if hide_names), tap plays a 15-min presigned link
+      (Click opens the app once it exists)
                          │
                          ▼
           [Bouncebox Player: SwiftUI app on the iPhone]
@@ -47,8 +48,8 @@ Logic Pro ──bounce──> ~/Music/Logic/Bounces/
 - **Absolute paths for every tool** (launchd's PATH is minimal).
 - **Parsing happens on the Mac, in Go.** Easy to test against real filenames, keeps any AI API key off the phone, and it's the resume-worthy part.
 - **Playlists hold tracks, not files.** A playlist entry points at a track (artist + title + variant). At play time it resolves to that track's newest version, so a new bounce updates every playlist automatically.
-- **Song names never pass through ntfy.sh.** ntfy only sees a generic title ("New bounce 22:41") and a link. S3 keys are random IDs, with no song names in metadata, and the bucket name doesn't identify me. Song names exist only in local state and in `catalog.json` inside the private bucket.
-- **Short-lived links.** Long random ntfy topic; any presigned URL expires in 24h.
+- **Song names in notifications are opt-out.** Revised Dec 19: the notification shows the song title, version and artist. They pass through ntfy.sh, which caches messages for about 12 hours and shows them to anyone who has the topic name. With a random topic, that's an acceptable risk for unreleased titles. `ntfy.hide_names: true` goes back to a generic "New bounce 22:41". S3 keys stay random IDs with no song names in metadata, because the key is in every presigned URL.
+- **Short-lived links.** Long random ntfy topic; presigned URLs expire in 15 minutes by default (`ntfy.link_expiry`). Tapping an old notification won't play; the app will cover that case.
 
 ## Filename parser (v1 rules, from real bounce names)
 Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____GLASSWING - no vox - MOTH QUEEN v1.2 12-07-26.wav`, `111 nova kite - purr x3 (no vox) v1.0 12-07-26.wav`.
@@ -115,7 +116,7 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - **Converter:** `/usr/bin/afconvert -f m4af -d aac@48000 -b 256000 in.wav out.m4a`; skip for .m4a/.mp3; temp dir, deleted on failure. (Verified Dec 18: 42 MB WAV → 5.0 MB m4a, plays on the phone.)
 - **Uploader:** AWS SDK for Go v2; key `songs/<random-id>.m4a`; Content-Type `audio/mp4`; no Content-Disposition. Bucket: Block Public Access on, encryption on. **No auto-expire lifecycle rule on songs**, since the player library depends on them (the catalog can be pruned deliberately later).
 - **Credentials:** write user (PutObject/GetObject on `songs/*` and `catalog.json`, plus ListBucket) for the Mac in `~/.aws/credentials`, named by `s3.profile` in `config.yaml`; separate read-only user for the phone. Never in the repo. Policies: `docs/aws-setup.md`.
-- **Notifier:** POST to `https://ntfy.sh/<random-topic>`; title `New bounce HH:MM`; no song names; `Click: bouncebox://sync` (or a presigned URL as the fallback).
+- **Notifier:** ntfy JSON publish (topic in the body, not the URL); title `<title> (<variant>) · v<version>`, body `<artist> · Tap to play…` (or `New bounce HH:MM` with `hide_names`); `click` = 15-min presigned URL. It becomes `bouncebox://sync` once the app exists.
 - **State store:** SQLite in `~/Library/Application Support/bouncebox/`: status (pending, uploaded, cataloged, notified), parsed fields, S3 key, timestamps. Retry queue on wake and restart.
 - **Running:** LaunchAgent plist (RunAtLoad, KeepAlive, EnvironmentVariables); log at `~/Library/Logs/bouncebox.log`.
 - **Config:** `config.yaml` (gitignored): watch dir, extensions, stability seconds, artists list, variant tags, bucket, region, profile, topic, bitrate.
@@ -127,7 +128,7 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - **✅ Night 2: parser.** Pure Go package (`parser/`) with table-driven tests built from all 37 real filenames (names faked), plus artist and title aliases. Checked against the real bounce folder.
 - **✅ Night 3: convert.** afconvert to .m4a (output duration checked, temp dir cleaned up on failure); twin grouping in the watcher. Real WAV: 42 MB → 5.0 MB in about 1s. The WAV+MP3 bounce itself is still untraced.
 - **✅ Night 4: S3 + catalog.** Bucket, two IAM users, upload with a random key, catalog.json written atomically. Setup: `scripts/aws-setup.sh` (see `docs/aws-setup.md`). First real upload verified Dec 19.
-- **Night 5: notify.** ntfy push, generic title; test whether `Click: bouncebox://sync` opens anything (it will once the app exists).
+- **Night 5: notify.** ntfy push with the song name (opt-out) and a 15-min presigned play link; `-test-notify` to check it. Code done; a real presigned link was verified. Still to do: the real push to the phone. Later: test whether `Click: bouncebox://sync` opens the app (once it exists).
 - **Nights 6–7: harden.** SQLite state and retry queue, launchd plist, logging, sleep and Wi-Fi tests, check that launchd can read the Music folder.
 
 **iPhone player** (decide on the $99 developer account before starting)

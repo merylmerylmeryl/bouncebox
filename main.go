@@ -1,7 +1,10 @@
 // Command bouncebox watches Logic's bounce folder and, once per finished
-// bounce, converts it, uploads it to S3 under a random key, and publishes
-// the updated catalog.json. It prints "ready: <file> -> <key>" per bounce.
-// A later milestone sends the phone notification.
+// bounce, converts it, uploads it to S3 under a random key, publishes the
+// updated catalog.json and sends a tap-to-play notification through ntfy.
+// It prints "ready: <file> -> <key>" per bounce.
+//
+// -test-notify sends the notification for the newest version in the catalog
+// and exits, to check the ntfy setup without bouncing.
 package main
 
 import (
@@ -20,6 +23,7 @@ import (
 	"bouncebox/internal/catalog"
 	"bouncebox/internal/config"
 	"bouncebox/internal/convert"
+	"bouncebox/internal/notify"
 	"bouncebox/internal/pipeline"
 	"bouncebox/internal/store"
 	"bouncebox/internal/watch"
@@ -39,6 +43,7 @@ func main() {
 	work := flag.String("work", filepath.Join(home, "Library", "Caches", "bouncebox"), "folder for converted files")
 	cfgPath := flag.String("config", filepath.Join(support, "config.yaml"), "config file (artists, aliases, S3)")
 	catPath := flag.String("catalog", filepath.Join(support, "catalog.json"), "local catalog (source of truth)")
+	testNotify := flag.Bool("test-notify", false, "send the notification for the newest catalog version, then exit")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "", log.LstdFlags)
@@ -53,14 +58,6 @@ func main() {
 	prs, err := cfg.Parser()
 	if err != nil {
 		logger.Fatalf("config: %v", err)
-	}
-
-	if fi, err := os.Stat(*dir); err != nil || !fi.IsDir() {
-		logger.Fatalf("watch folder %s is not a directory: %v", *dir, err)
-	}
-	seen, err := watch.OpenSeen(*state)
-	if err != nil {
-		logger.Fatalf("open seen set: %v", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -88,12 +85,6 @@ func main() {
 		logger.Fatalf("catalog: %v", err)
 	}
 
-	w := watch.New(watch.Config{
-		Dir:        *dir,
-		Extensions: watch.DefaultExtensions,
-		Stable:     *stable,
-		TwinWindow: *twin,
-	}, seen, logger)
 	pipe := &pipeline.Pipeline{
 		Parser:      prs,
 		Converter:   &convert.Converter{Dir: *work, Duration: watch.Duration},
@@ -101,7 +92,43 @@ func main() {
 		Catalog:     cat,
 		CatalogPath: *catPath,
 		Log:         logger,
+		LinkExpiry:  cfg.Ntfy.LinkExpiry,
+		HideNames:   cfg.Ntfy.HideNames,
 	}
+	switch {
+	case cfg.Ntfy.Topic == "":
+		logger.Printf("no ntfy.topic in config: no notifications")
+	case st == nil:
+		logger.Printf("ntfy.topic is set but there's no bucket: nothing to link to, so no notifications")
+	default:
+		pipe.Notifier = &notify.Ntfy{Server: cfg.Ntfy.Server, Topic: cfg.Ntfy.Topic}
+		names := "song names shown"
+		if cfg.Ntfy.HideNames {
+			names = "song names hidden"
+		}
+		logger.Printf("ntfy: notifying via %s (%s, links work for %s)", cfg.Ntfy.Server, names, cfg.Ntfy.LinkExpiry)
+	}
+
+	if *testNotify {
+		if err := sendTestNotification(ctx, pipe); err != nil {
+			logger.Fatalf("test notification: %v", err)
+		}
+		return
+	}
+
+	if fi, err := os.Stat(*dir); err != nil || !fi.IsDir() {
+		logger.Fatalf("watch folder %s is not a directory: %v", *dir, err)
+	}
+	seen, err := watch.OpenSeen(*state)
+	if err != nil {
+		logger.Fatalf("open seen set: %v", err)
+	}
+	w := watch.New(watch.Config{
+		Dir:        *dir,
+		Extensions: watch.DefaultExtensions,
+		Stable:     *stable,
+		TwinWindow: *twin,
+	}, seen, logger)
 
 	if seen.FirstRun() {
 		n, err := w.Baseline()
@@ -130,6 +157,30 @@ func main() {
 			fmt.Printf("ready: %s -> %s\n", k.Path, up.Key)
 		}
 	})
+}
+
+// sendTestNotification notifies about the most recently uploaded version.
+func sendTestNotification(ctx context.Context, pipe *pipeline.Pipeline) error {
+	if pipe.Notifier == nil {
+		return errors.New("needs both s3.bucket and ntfy.topic in config")
+	}
+	var newest *catalog.Version
+	var b pipeline.Bounce
+	for _, t := range pipe.Catalog.Tracks {
+		for i := range t.Versions {
+			if v := &t.Versions[i]; newest == nil || v.Added.After(newest.Added) {
+				newest = v
+				b = pipeline.Bounce{Artist: t.Artist, Title: t.Title, Version: v.Version}
+				if t.Variant != nil {
+					b.Variant = *t.Variant
+				}
+			}
+		}
+	}
+	if newest == nil {
+		return errors.New("the catalog has no uploads yet")
+	}
+	return pipe.Notify(ctx, b, newest.Key)
 }
 
 // loadCatalog reads the local catalog. If there's none yet, it starts from

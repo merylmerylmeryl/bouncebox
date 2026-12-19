@@ -1,11 +1,13 @@
 // Package pipeline handles one finished bounce: parse the name, convert,
-// upload under a random key, add it to the catalog and publish the catalog.
+// upload under a random key, add it to the catalog, publish the catalog and
+// notify the phone.
 package pipeline
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -14,6 +16,7 @@ import (
 
 	"bouncebox/internal/catalog"
 	"bouncebox/internal/convert"
+	"bouncebox/internal/notify"
 	"bouncebox/internal/store"
 	"bouncebox/parser"
 )
@@ -25,6 +28,10 @@ type Converter interface {
 	Convert(ctx context.Context, src string) (convert.Result, error)
 }
 
+type Notifier interface {
+	Send(ctx context.Context, m notify.Message) error
+}
+
 type Pipeline struct {
 	Parser      *parser.Parser
 	Converter   Converter
@@ -32,6 +39,11 @@ type Pipeline struct {
 	Catalog     *catalog.Catalog
 	CatalogPath string // local copy, the source of truth
 	Log         *log.Logger
+
+	Notifier   Notifier       // nil: no notification
+	LinkExpiry time.Duration  // how long the tap-to-play link works
+	HideNames  bool           // generic "New bounce HH:MM" instead of the song name
+	Loc        *time.Location // for the time in generic titles; nil means local
 
 	// Swapped out in tests.
 	Now   func() time.Time
@@ -112,7 +124,78 @@ func (p *Pipeline) Process(ctx context.Context, path string) (*Upload, error) {
 	}
 	p.Catalog.Updated = now
 	up := &Upload{Key: key, TrackID: catalog.TrackID(r.Artist, r.Title, r.Variant), Version: v.Version}
-	return up, p.Publish(ctx)
+	// Notify even if publishing the catalog failed: the song itself is up,
+	// and the link plays it.
+	pubErr := p.Publish(ctx)
+	b := Bounce{Artist: r.Artist, Title: r.Title, Variant: r.Variant, Version: v.Version}
+	return up, errors.Join(pubErr, p.Notify(ctx, b, key))
+}
+
+// Bounce is what a notification says about an upload.
+type Bounce struct {
+	Artist, Title, Variant, Version string
+}
+
+// Notify sends the phone a tap-to-play link for key. It does nothing
+// without a Notifier.
+func (p *Pipeline) Notify(ctx context.Context, b Bounce, key string) error {
+	if p.Notifier == nil {
+		return nil
+	}
+	link, err := p.Store.Presign(ctx, key, p.LinkExpiry)
+	if err != nil {
+		return err
+	}
+	loc := p.Loc
+	if loc == nil {
+		loc = time.Local
+	}
+	m := Message(b, link, p.LinkExpiry, p.now().In(loc), p.HideNames)
+	if err := p.Notifier.Send(ctx, m); err != nil {
+		return err
+	}
+	p.Log.Printf("notified: %s", m.Title)
+	return nil
+}
+
+// Message builds the notification. With hideNames, nothing in it names the
+// song: only the time and the link (whose S3 key is random).
+func Message(b Bounce, link string, expiry time.Duration, at time.Time, hideNames bool) notify.Message {
+	m := notify.Message{
+		Click: link,
+		Tags:  []string{"musical_note"},
+		Body:  "Tap to play. The link works for " + humanDuration(expiry) + ".",
+	}
+	if hideNames {
+		m.Title = "New bounce " + at.Format("15:04")
+		return m
+	}
+	m.Title = b.Title
+	if b.Variant != "" {
+		m.Title += " (" + b.Variant + ")"
+	}
+	m.Title += " · v" + b.Version
+	m.Body = b.Artist + " · " + m.Body
+	return m
+}
+
+func humanDuration(d time.Duration) string {
+	switch {
+	case d%(24*time.Hour) == 0:
+		return plural(int(d/(24*time.Hour)), "day")
+	case d%time.Hour == 0:
+		return plural(int(d/time.Hour), "hour")
+	case d%time.Minute == 0:
+		return fmt.Sprintf("%d min", int(d/time.Minute))
+	}
+	return d.String()
+}
+
+func plural(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
 }
 
 // Publish saves the local catalog and, with a bucket, uploads it. A single

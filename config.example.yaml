@@ -29,3 +29,12 @@ s3:
   bucket: bouncebox-songs-xxxxxxxx
   region: us-east-1
   profile: bouncebox
+
+# Optional. Without a topic, no notifications are sent (needs s3 too).
+# The topic is secret: anyone who knows it can read your notifications.
+# Subscribe to the same topic in the ntfy app on the phone.
+ntfy:
+  topic: bouncebox-xxxxxxxxxxxxxxxx
+  # server: https://ntfy.sh
+  # hide_names: true      # "New bounce 22:41" instead of the song name
+  # link_expiry: 15m      # how long the tap-to-play link works (max 168h)

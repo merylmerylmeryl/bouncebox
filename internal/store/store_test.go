@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeS3 is just enough of S3's REST API (path-style) for the real SDK client.
@@ -96,6 +97,30 @@ func TestS3PutFileAndGet(t *testing.T) {
 	data, err := s.Get(ctx, "songs/abc.m4a")
 	if err != nil || string(data) != "aac bytes" {
 		t.Errorf("Get = %q, %v", data, err)
+	}
+}
+
+func TestS3Presign(t *testing.T) {
+	f, s := newFake(t)
+	f.objects["songs/abc.m4a"] = []byte("aac bytes")
+	u, err := s.Presign(context.Background(), "songs/abc.m4a", 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/test-bucket/songs/abc.m4a?", "X-Amz-Expires=900", "X-Amz-Signature=", "X-Amz-Credential=AKIDTEST"} {
+		if !strings.Contains(u, want) {
+			t.Errorf("presigned URL %q lacks %q", u, want)
+		}
+	}
+	// Plain GET, no credentials: the URL alone is enough.
+	resp, err := http.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "aac bytes" {
+		t.Errorf("GET presigned = %q", body)
 	}
 }
 

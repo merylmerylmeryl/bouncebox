@@ -17,19 +17,27 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   a real bounce uploaded as `songs/<random>.m4a`, with `audio/mp4`, SSE on and no Content-Disposition. The S3
   catalog matched the local one byte for byte, `Cache-Control: no-cache` was set, an unsigned request got 403,
   and the downloaded file played back with the right duration. The daemon hasn't run on the real bounce folder yet.
+- **Night 5 (ntfy): code done; the real push is untested until the topic is in config.yaml.** Each upload sends
+  `<title> (<variant>) · v<version>` / `<artist> · Tap to play…`, and the tap opens a 15-minute presigned
+  S3 link. A real presigned link from the bucket was checked: no-credentials GET returned 206 audio/mp4, and a
+  tampered signature got 403. To check the push: add `ntfy.topic`, then `go run . -test-notify`.
+  `bouncebox://sync` is unused until the app exists.
 - Known gap (night 6): any failure after a bounce is ready (convert, upload, publish) is logged and the
   bounce isn't retried, because it's already marked seen. A failed catalog publish does catch up on the next
   change or restart. A crash between the song upload and the catalog save leaves an orphan object.
-- Next: night 5 (ntfy), nights 6–7 (SQLite state, launchd, hardening).
+- Next: real `-test-notify` check, then nights 6–7 (SQLite state + retry queue, launchd, hardening).
 
 ## Layout
 - `main.go`: flags, config, first-run baseline, signal handling, wiring. Prints `ready: <bounce> -> <S3 key>` to
   stdout per upload; logs go to stderr. Without a local catalog it starts from the S3 one, and is fatal if it
   can't read it, so it never publishes an empty catalog over the phone's library.
-- `internal/config/`: loads `config.yaml` (artists, aliases, optional S3). Unknown keys are errors. The format
+- `internal/config/`: loads `config.yaml` (artists, aliases, optional S3 and ntfy). Unknown keys are errors. The format
   is in `config.example.yaml` (fake names).
 - `internal/pipeline/`: one bounce: parse → convert → upload `songs/<32 hex>` → add to catalog → save locally
-  → publish. The song goes up before the catalog that points at it. Unparseable names go to the catalog's `unsorted` list.
+  → publish → notify. The song goes up before the catalog that points at it. Notification failures don't undo
+  the upload. Unparseable names go to the catalog's `unsorted` list. `Message()` builds the notification text.
+- `internal/notify/`: ntfy client. It uses the JSON API (posted to the server root), so non-ASCII titles work and
+  the topic never appears in a URL or error message.
 - `internal/catalog/`: catalog.json model (format in `docs/PLAN.md`). The local file is the source of truth.
   `TrackID` is pinned by a test; never change it (the phone keys on it).
 - `internal/store/`: `Store` interface; `S3` (SDK v2) and `Mem` (tests). Tests run the real SDK against an httptest fake.
@@ -52,6 +60,7 @@ go vet ./... && gofmt -l .
 # try it without touching real state (a config with no s3: section doesn't upload)
 go run . -dir /tmp/b -state /tmp/b-seen.json -work /tmp/b-work -catalog /tmp/b-catalog.json -config /tmp/b-config.yaml
 go run .                      # watches ~/Music/Logic/Bounces
+go run . -test-notify         # push the newest catalog version to the phone, then exit
 ```
 Defaults: `-dir ~/Music/Logic/Bounces`, `-interval 2s`, `-stable 5s`, `-twin 10s`, `-work ~/Library/Caches/bouncebox`,
 and in `~/Library/Application Support/bouncebox/`: `-config config.yaml` (required), `-state seen.json`, `-catalog catalog.json`.
@@ -71,9 +80,10 @@ and in `~/Library/Application Support/bouncebox/`: `-config config.yaml` (requir
   retried. It must not crash the daemon or drop a bounce.
 - **Secrets never go in the repo**: AWS creds live in a named profile in `~/.aws/credentials`, and the
   ntfy topic name is effectively a password.
-- **No song or artist names reach ntfy.sh.** Notification titles and bodies are
-  generic (`New bounce HH:MM`), and S3 keys are random IDs, because the key is in
-  the presigned URL. Song names live only in local state.
+- **Song names reach ntfy.sh only by choice.** The owner chose to show them (Dec 19). `ntfy.hide_names: true`
+  switches to a generic `New bounce HH:MM`, and a test checks that nothing names the song in that mode.
+  S3 keys are always random IDs, because the key is in the presigned URL.
+- **Play links are short-lived:** `ntfy.link_expiry`, default 15m (S3 allows at most 7 days).
 - **The repo is public: no personal details.** Before committing logs, traces or
   examples from real bounces, replace real artist and track names with fake ones
   (e.g. "nova kite - PAPER MOON"), and replace the home path with `/Users/me`.
