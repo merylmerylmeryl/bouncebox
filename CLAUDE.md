@@ -5,9 +5,10 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 `docs/PLAN.md`. Read it before changing design-level behavior.
 
 ## Status
-- **Night 1 (watch + detect): done in code.** Still to do by hand: watch real bounces with
-  `fs_usage` and record what you see in `docs/logic-observations.md`, test
-  real Logic bounces, and run the phone smoke test.
+- **Night 1 (watch + detect): done.** Verified against real offline, re-bounce,
+  and real-time bounces, with "Add to Project Audio Files" on
+  (`docs/logic-observations.md`). Still to do by hand: push to GitHub and the phone smoke test.
+  WAV+MP3 together waits for twin grouping (night 2). Non-ASCII names are unit-tested only (low priority).
 - Next: night 2 (afconvert to .m4a, WAV/MP3 twin grouping), night 3 (S3),
   night 4 (ntfy), nights 5–6 (SQLite state, launchd, hardening).
 
@@ -45,6 +46,13 @@ later; flags are enough for now.
   ntfy topic name is effectively a password.
 - Tests use the fake clock and fake busy/duration hooks in `watcher_test.go`;
   don't add `time.Sleep`-based tests for watcher logic.
+
+## How Logic writes a bounce (verified, see docs/logic-observations.md)
+- Writes straight to the final name with no temp file or rename. One read-write
+  descriptor is held for the whole bounce.
+- After that close, about 90ms of brief read-write reopens patch bytes in place.
+  The size stays the same and only the mtime changes. This is why stability tracks mtime, not just size.
+- A re-bounce unlinks the old file, then creates a new one at the same path.
 
 ## Watch folder notes
 Real bounces land in `~/Music/Logic/Bounces` (Logic's default). The plan

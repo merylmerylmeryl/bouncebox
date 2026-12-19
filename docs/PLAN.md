@@ -79,17 +79,17 @@ Logic Pro ──bounce──> ~/Music/Logic/Bounces/
 
 ## Test checklist
 - [x] Unit test: ready detector with a file that grows in chunks, then stops
-- [ ] Offline bounce, real-time bounce (long song), normalize on
+- [x] Offline bounce, real-time bounce _(runs 2–5; normalize setting not checked)_
 - [ ] WAV + MP3 bounced together → one push
-- [ ] Re-bounce the same name → new version _(unit-tested; confirm with Logic)_
+- [x] Re-bounce the same name → new version _(run 2)_
 - [ ] Filename with spaces and non-ASCII characters _(detection unit-tested; slugging is night 2)_
-- [ ] "Add to Project Audio Files" checked → still detected
+- [x] "Add to Project Audio Files" checked → still detected _(run 5)_
 - [ ] Wi-Fi off mid-upload; Mac asleep mid-upload; reboot with a pending item
 - [ ] Bounce while daemon is stopped → picked up on start _(unit-tested; confirm under launchd)_
 - [ ] Folder with 300+ files → no errors _(unit-tested with 320)_
 
 ## Still unverified
-- Exactly how Logic writes bounces (night 1, step 2 answers it).
+- ~~Exactly how Logic writes bounces~~: answered, see `docs/logic-observations.md`.
 - Whether ntfy's Click opens the link on iOS, and whether Safari keeps playing when locked (night 1, step 6 answers both).
 - Whether the launchd-run daemon can read `~/Music/Logic/Bounces` without a privacy prompt.
 

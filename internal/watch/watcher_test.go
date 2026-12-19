@@ -153,6 +153,37 @@ func TestRebounceIsNewVersion(t *testing.T) {
 	expect(t, h.poll(10*time.Second), "Song.wav")
 }
 
+// Logic closes its main write descriptor, then patches a few bytes in place
+// (same size, new mtime). See docs/logic-observations.md, run 2.
+func TestInPlacePatchAfterGrowthRestartsStability(t *testing.T) {
+	h := newHarness(t)
+	h.write("Song.wav", 1000)
+	expect(t, h.poll(4*time.Second))
+
+	patched := time.Now().Add(time.Minute)
+	if err := os.Chtimes(h.path("Song.wav"), patched, patched); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, h.poll(4*time.Second))
+	expect(t, h.poll(4*time.Second), "Song.wav")
+}
+
+// Logic re-bounces by unlinking the old file and creating a new one, so a
+// poll can land in the gap and see no file at all.
+func TestRebounceWithUnlinkGap(t *testing.T) {
+	h := newHarness(t)
+	h.write("Song.wav", 1000)
+	expect(t, h.poll(10*time.Second), "Song.wav")
+
+	if err := os.Remove(h.path("Song.wav")); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, h.scan())
+	h.clock.advance(2 * time.Second)
+	h.write("Song.wav", 2000)
+	expect(t, h.poll(10*time.Second), "Song.wav")
+}
+
 func TestFirstRunIgnoresExistingFiles(t *testing.T) {
 	h := newHarness(t)
 	h.write("Old.wav", 1000)
