@@ -1,0 +1,55 @@
+# Bouncebox
+
+Go daemon for macOS: when Logic Pro bounces a song, push a notification to the
+iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
+`docs/PLAN.md`. Read it before changing design-level behavior.
+
+## Status
+- **Night 1 (watch + detect): done in code.** Still to do by hand: watch real bounces with
+  `fs_usage` and record what you see in `docs/logic-observations.md`, test
+  real Logic bounces, and run the phone smoke test.
+- Next: night 2 (afconvert to .m4a, WAV/MP3 twin grouping), night 3 (S3),
+  night 4 (ntfy), nights 5–6 (SQLite state, launchd, hardening).
+
+## Layout
+- `main.go`: flags, first-run baseline, signal handling. Prints `ready: <path>` to stdout; logs go to stderr.
+- `internal/watch/watcher.go`: poll loop. `Scan()` does one poll and returns the keys that became ready.
+- `internal/watch/ready.go`: `OpenForWriting` (lsof) and `Duration` (afinfo).
+- `internal/watch/seen.go`: persisted seen set (JSON for now; SQLite replaces it in milestone 5).
+
+## Commands
+```sh
+go test ./...                 # unit tests + real lsof/afinfo tests (skip if the tools are missing)
+go vet ./... && gofmt -l .
+go run . -dir /tmp/b -state /tmp/b-seen.json   # try it without touching real state
+go run .                      # watches ~/Music/Logic/Bounces
+```
+Defaults: `-dir ~/Music/Logic/Bounces`, `-interval 2s`, `-stable 5s`,
+`-state ~/Library/Application Support/bouncebox/seen.json`. `config.yaml` comes
+later; flags are enough for now.
+
+## Rules (from the plan; don't regress these)
+- **Poll with `os.ReadDir`, not fsnotify.** kqueue holds a handle on every file
+  (shows up in lsof, runs out of handles past launchd's limit of 256). Never hold a file open between polls.
+- **Ready = stable for `-stable`, AND no *other* process has it open with lsof
+  mode `w`/`u`, AND afinfo reads a duration > 0.** Read-only opens don't count:
+  Logic may keep finished bounces open read-only. Ignore our own PID.
+- **Dedup key = path + size + mtime**, never a content hash. A byte-identical re-bounce is a new version.
+- **First run baselines the folder** (existing files are marked seen). The watch folder already has
+  dozens of old bounces; they must never be uploaded.
+- **Absolute tool paths** (`/usr/sbin/lsof`, `/usr/bin/afinfo`,
+  `/usr/bin/afconvert`). launchd's PATH is only `/usr/bin:/bin:/usr/sbin:/sbin`.
+- A transient error (folder missing, lsof failure, disk full) is logged and
+  retried. It must not crash the daemon or drop a bounce.
+- **Secrets never go in the repo**: AWS creds live in a named profile in `~/.aws/credentials`, and the
+  ntfy topic name is effectively a password.
+- Tests use the fake clock and fake busy/duration hooks in `watcher_test.go`;
+  don't add `time.Sleep`-based tests for watcher logic.
+
+## Watch folder notes
+Real bounces land in `~/Music/Logic/Bounces` (Logic's default). The plan
+originally said `~/Bounces` to avoid macOS privacy prompts. Check that the
+launchd-run daemon can read `~/Music/...` without a prompt once the plist exists.
+Real filenames look like `____NOVA KITE - STATIC HEART v1.4 12-08-26.wav` and
+`111 nova kite - PAPER MOON - v2.0 12-10-26.wav`. They have spaces,
+punctuation like `;(`, and prefixes like `____` and `111`, so slugging (night 2) must handle them.
