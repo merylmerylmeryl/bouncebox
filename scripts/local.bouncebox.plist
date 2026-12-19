@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: scripts/launchd.sh fills in __BIN__ and __LOG__ and installs it
+     to ~/Library/LaunchAgents/local.bouncebox.plist. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.bouncebox</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__BIN__</string>
+	</array>
+	<!-- Start at login, and restart after a crash or a fatal startup error
+	     (no config, S3 catalog unreadable), at most every 30s. -->
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<!-- Unset means "light resource limits": throttled CPU and I/O, which
+	     slows afconvert. -->
+	<key>ProcessType</key>
+	<string>Standard</string>
+	<!-- launchd's default; spelled out because every tool path is absolute
+	     on purpose. -->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<!-- Logs (stderr) and "ready:" lines (stdout) in one file. -->
+	<key>StandardOutPath</key>
+	<string>__LOG__</string>
+	<key>StandardErrorPath</key>
+	<string>__LOG__</string>
+</dict>
+</plist>

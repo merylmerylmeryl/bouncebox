@@ -124,6 +124,12 @@ func main() {
 	if fi, err := os.Stat(*dir); err != nil || !fi.IsDir() {
 		logger.Fatalf("watch folder %s is not a directory: %v", *dir, err)
 	}
+	if _, err := os.ReadDir(*dir); errors.Is(err, fs.ErrPermission) {
+		// macOS privacy (TCC) blocks it. A launchd job can't show the
+		// prompt, so say where to grant it instead.
+		exe, _ := os.Executable()
+		logger.Printf("macOS won't let bouncebox read %s (%v). Add %s under System Settings > Privacy & Security > Full Disk Access", *dir, err, exe)
+	}
 	db, err := state.Open(*statePath)
 	if err != nil {
 		logger.Fatalf("%v", err)

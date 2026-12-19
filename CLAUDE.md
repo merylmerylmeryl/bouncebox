@@ -27,7 +27,11 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   saved before the upload, so a retry overwrites the same object: no orphans. Checked end to end on a scratch
   folder (real lsof/afinfo/afconvert, no S3): a forced catalog-save failure was retried and finished after a restart.
   The wake retry hasn't been seen under a real sleep yet.
-- Next: night 7 (launchd plist, log file, sleep and Wi-Fi tests, launchd reading the Music folder).
+- **Night 7 (run and harden): in progress.** `scripts/launchd.sh install|uninstall|status` builds to a fixed path
+  and loads `local.bouncebox` (template `scripts/local.bouncebox.plist`), logging to `~/Library/Logs/bouncebox.log`.
+  Verified Dec 19 with scratch-state probe jobs: launchd reads `~/Music/Logic/Bounces` with no prompt and no Full
+  Disk Access, and lsof/afinfo/afconvert work under launchd. Left: install for real, then the manual sleep, Wi-Fi
+  and reboot tests in `docs/running.md`.
 
 ## Layout
 - `main.go`: flags, config, first-run baseline, signal handling, wiring, and the poll loop: scan, then
@@ -71,6 +75,7 @@ go vet ./... && gofmt -l .
 go run . -dir /tmp/b -state /tmp/b-state.db -work /tmp/b-work -catalog /tmp/b-catalog.json -config /tmp/b-config.yaml
 go run .                      # watches ~/Music/Logic/Bounces
 go run . -test-notify         # push the newest catalog version to the phone, then exit
+scripts/launchd.sh install    # (re)build and run as a LaunchAgent; also status, uninstall (docs/running.md)
 ```
 Defaults: `-dir ~/Music/Logic/Bounces`, `-interval 2s`, `-stable 5s`, `-twin 10s`, `-work ~/Library/Caches/bouncebox`,
 and in `~/Library/Application Support/bouncebox/`: `-config config.yaml` (required), `-state state.db`, `-catalog catalog.json`.
@@ -109,8 +114,8 @@ and in `~/Library/Application Support/bouncebox/`: `-config config.yaml` (requir
 
 ## Watch folder notes
 Real bounces land in `~/Music/Logic/Bounces` (Logic's default). The plan
-originally said `~/Bounces` to avoid macOS privacy prompts. Check that the
-launchd-run daemon can read `~/Music/...` without a prompt once the plist exists.
+originally said `~/Bounces` to avoid macOS privacy prompts. That turned out to be unnecessary: a launchd job reads
+`~/Music/...` without a prompt (verified Dec 19). If a macOS update changes that, startup logs a Full Disk Access hint.
 Real filenames (names faked here) look like `____NOVA KITE - STATIC HEART v1.4 12-08-26.wav` and
 `111 nova kite - PAPER MOON - v2.0 12-10-26.wav`. They have spaces,
 punctuation like `;(`, and prefixes like `____` and `111`, so slugging (night 2) must handle them.

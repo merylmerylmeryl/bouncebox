@@ -118,7 +118,7 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - **Credentials:** write user (PutObject/GetObject on `songs/*` and `catalog.json`, plus ListBucket) for the Mac in `~/.aws/credentials`, named by `s3.profile` in `config.yaml`; separate read-only user for the phone. Never in the repo. Policies: `docs/aws-setup.md`.
 - **Notifier:** ntfy JSON publish (topic in the body, not the URL); title `<title> (<variant>) · v<version>`, body `<artist> · Tap to play…` (or `New bounce HH:MM` with `hide_names`); `click` = 15-min presigned URL. It becomes `bouncebox://sync` once the app exists.
 - **State store:** SQLite `state.db` in `~/Library/Application Support/bouncebox/`, one row per bounce key: status (`pending` → `uploaded` → `cataloged` → `done`; also `baseline`, `twin`, `gone`), S3 key (saved before the upload), version ID, duration, bytes, published/notified flags, attempts, next try, last error, timestamps. Parsed fields aren't stored: the parser is pure, so each step re-parses the name. Retries back off from 30s to 1h with no give-up; restart and wake retry right away and start the backoff over (Wi-Fi is often still reconnecting at that first retry).
-- **Running:** LaunchAgent plist (RunAtLoad, KeepAlive, EnvironmentVariables); log at `~/Library/Logs/bouncebox.log`.
+- **Running:** LaunchAgent `local.bouncebox` (RunAtLoad, KeepAlive, 30s throttle, `ProcessType` Standard, launchd's PATH spelled out), installed by `scripts/launchd.sh`; log at `~/Library/Logs/bouncebox.log`. See `docs/running.md`.
 - **Config:** `config.yaml` (gitignored): watch dir, extensions, stability seconds, artists list, variant tags, bucket, region, profile, topic, bitrate.
 
 ## Milestones
@@ -130,7 +130,7 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - **✅ Night 4: S3 + catalog.** Bucket, two IAM users, upload with a random key, catalog.json written atomically. Setup: `scripts/aws-setup.sh` (see `docs/aws-setup.md`). First real upload verified Dec 19.
 - **✅ Night 5: notify.** ntfy push with the song name (opt-out) and a 15-min presigned play link; `-test-notify` to check it. The real push was verified Dec 19: tapping it played the song from S3. Later: test whether `Click: bouncebox://sync` opens the app (once it exists).
 - **✅ Night 6: state + retry queue.** `state.db` (SQLite) replaces `seen.json`. Bounces are queued when they're marked seen, every step is saved, and failures retry with backoff (30s → 1h cap, never dropped). A restart or wake retries at once. The S3 key is saved before the upload, so retries can't orphan objects.
-- **Night 7: run and harden.** launchd plist, log file, sleep and Wi-Fi tests (including the wake retry), check that launchd can read the Music folder.
+- **Night 7: run and harden.** launchd plist, log file, sleep and Wi-Fi tests (including the wake retry), check that launchd can read the Music folder. _Plist, install script and log done; launchd reads `~/Music` with no prompt (Dec 19). Manual tests: `docs/running.md`._
 
 **iPhone player** (decide on the $99 developer account before starting)
 - **P1: play one file.** Xcode project; play a bundled m4a; background audio; lock-screen controls. Proves the hardest iOS parts first.
@@ -160,9 +160,8 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - [ ] Folder with 300+ files → no errors (unit-tested with 320)
 
 ## Still unverified
-- Whether the launchd-run daemon can read `~/Music/Logic/Bounces` without a privacy prompt.
 - Whether ntfy on iOS opens a custom URL scheme (`bouncebox://`) from `Click:`.
-- Answered: how Logic writes bounces (`docs/logic-observations.md`); ntfy Click opens Safari and playback continues when locked (Dec 18 smoke test).
+- Answered: how Logic writes bounces (`docs/logic-observations.md`); ntfy Click opens Safari and playback continues when locked (Dec 18 smoke test); a launchd job reads `~/Music/Logic/Bounces` with no privacy prompt (Dec 19).
 
 ## Open decisions
 - Apple Developer Program ($99/yr) before starting the player?
