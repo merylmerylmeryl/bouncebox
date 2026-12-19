@@ -3,8 +3,9 @@
 //
 // Rules (docs/PLAN.md, "Filename parser"):
 //  1. Strip the extension.
-//  2. Strip sorting junk at the start: leading digits plus space ("111 ")
-//     and leading underscores ("____").
+//  2. Strip sorting junk at the start: any run of digits and underscores,
+//     with or without spaces ("111 ", "_", "____", "1_", "111nova"). Safe
+//     because no known artist starts with a digit or an underscore.
 //  3. Pull an MM-DD-YY date off the end (optional).
 //  4. Split the rest on " - ".
 //  5. Pull the version: v<major>.<minor>, as its own segment or stuck to the
@@ -152,7 +153,7 @@ func titleKey(artist, title string) string { return fold(artist) + "\x00" + fold
 
 var (
 	extRe     = regexp.MustCompile(`\.[A-Za-z0-9]{1,5}$`)
-	junkRe    = regexp.MustCompile(`^(?:\d+ +|_+ *)+`)
+	junkRe    = regexp.MustCompile(`^[\d_][\d_ ]*`)
 	dateRe    = regexp.MustCompile(`(?:^|\s)(\d{2})-(\d{2})-(\d{2})$`)
 	versionRe = regexp.MustCompile(`(?:^|\s)[vV](\d+)\.(\d+)$`)
 )

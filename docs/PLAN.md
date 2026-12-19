@@ -54,7 +54,7 @@ Logic Pro ──bounce──> ~/Music/Logic/Bounces/
 ## Filename parser (v1 rules, from real bounce names)
 Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____GLASSWING - no vox - MOTH QUEEN v1.2 12-07-26.wav`, `111 nova kite - purr x3 (no vox) v1.0 12-07-26.wav`.
 1. Strip the extension.
-2. Strip sorting junk at the start: leading digits plus space (`111 `) and leading underscores (`____`). Safe because no artist name starts with a digit.
+2. Strip sorting junk at the start: any run of digits and underscores, with or without spaces (`111 `, `_`, `____`, `1_`, `111nova`). Safe because no artist name starts with a digit or an underscore.
 3. Pull the date off the end: `MM-DD-YY` (optional; an impossible date makes the name unparseable).
 4. Pull the version: `v<major>.<minor>`, as its own segment or stuck to the end of the title. Minor is compared as an integer (v2.10 > v2.9). Must be `v` + digit, so `x3` stays in the title.
 5. Pull variant tags anywhere, as a segment or in parentheses: `no vox`, `no guitar` (extendable list).

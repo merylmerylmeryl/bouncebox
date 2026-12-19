@@ -61,6 +61,12 @@ func TestParseRealNames(t *testing.T) {
 		{"____GLASSWING - no vox - MOTH QUEEN v1.2 12-07-26.wav", ok(gw, "MOTH QUEEN", "no vox", 1, 2, day(12, 7))},
 		{"____NOVA KITE - STATIC HEART v1.3 12-07-26.wav", ok(nk, "STATIC HEART", "", 1, 3, day(12, 7))},
 		{"____NOVA KITE - STATIC HEART v1.4 12-08-26.wav", ok(nk, "STATIC HEART", "", 1, 4, day(12, 8))},
+		// Any run of digits and underscores at the start is junk, spaces or not.
+		{"_NOVA KITE - STATIC HEART v1.4 12-08-26.wav", ok(nk, "STATIC HEART", "", 1, 4, day(12, 8))},
+		{"_ nova kite - PAPER MOON - v3.1 12-17-26.wav", ok(nk, "PAPER MOON", "", 3, 1, day(12, 17))},
+		{"1_nova kite - PAPER MOON - v3.1 12-17-26.wav", ok(nk, "PAPER MOON", "", 3, 1, day(12, 17))},
+		{"111nova kite - PAPER MOON - v3.1 12-17-26.wav", ok(nk, "PAPER MOON", "", 3, 1, day(12, 17))},
+		{"01 _ 2__GLASSWING - DEN v1.3 12-07-26.wav", ok(gw, "DEN", "", 1, 3, day(12, 7))},
 		{"____NOVA KITE - STATIC HEART v1.5 12-08-26.wav", ok(nk, "STATIC HEART", "", 1, 5, day(12, 8))},
 		{"____nova kite - PAPER MOON - no vox - v1.6 12-07-26.wav", ok(nk, "PAPER MOON", "no vox", 1, 6, day(12, 7))},
 		{"____nova kite - u never call ;( - no vox - v1.3 12-07-26.wav", ok(nk, "u never call ;(", "no vox", 1, 3, day(12, 7))},
