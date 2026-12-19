@@ -8,15 +8,24 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - **Night 1 (watch + detect): done.** Verified against real offline, re-bounce,
   and real-time bounces, with "Add to Project Audio Files" on
   (`docs/logic-observations.md`). Phone smoke test passed (ntfy Click opens Safari, and playback continues when locked).
-  WAV+MP3 together waits for twin grouping (night 3). Non-ASCII names are unit-tested only (low priority).
+  Non-ASCII names are unit-tested only (low priority).
 - **Night 2 (parser + aliases): done.** Checked against every real bounce name. Not yet
   wired into `main.go`. The artist list and aliases will come from `config.yaml`.
-- Next: night 3 (afconvert to .m4a, WAV/MP3 twin grouping), night 4 (S3 + catalog),
-  night 5 (ntfy), nights 6–7 (SQLite state, launchd, hardening).
+- **Night 3 (convert + twins): done.** A real 42 MB WAV converts to a 5.0 MB m4a in about 1s, and
+  `ready:` prints about 19s after the file lands (5s stable, 10s twin window, poll slack).
+  Twin grouping is unit-tested only: how Logic writes WAV+MP3 together hasn't been traced yet.
+  Known gap: a failed conversion is logged and dropped (the file is already marked seen); night 6's retry queue fixes it.
+- Next: night 4 (S3 + catalog), night 5 (ntfy), nights 6–7 (SQLite state, launchd, hardening).
 
 ## Layout
-- `main.go`: flags, first-run baseline, signal handling. Prints `ready: <path>` to stdout; logs go to stderr.
+- `main.go`: flags, first-run baseline, signal handling. Converts each ready bounce, then prints
+  `ready: <bounce> -> <upload file>` to stdout; logs go to stderr. Converted files are deleted after printing unless `-keep` is set.
 - `internal/watch/watcher.go`: poll loop. `Scan()` does one poll and returns the keys that became ready.
+  Twin grouping lives here too: a ready file is held for `TwinWindow` (and while a same-name twin is still being written),
+  then one file per name is reported (m4a > mp3 > uncompressed) and all of them are marked seen. Held files
+  aren't in the seen set yet, so a restart rediscovers them instead of dropping them.
+- `internal/convert/`: `Converter.Convert` runs afconvert into a temp dir under `-work`, checks the output's duration
+  against the source's, and cleans up on failure. .m4a/.mp3 bounces pass through unchanged. `Result.Cleanup()` never touches the original.
 - `internal/watch/ready.go`: `OpenForWriting` (lsof) and `Duration` (afinfo).
 - `internal/watch/seen.go`: persisted seen set (JSON for now; SQLite replaces it in milestone 6).
 - `parser/`: pure filename parser (no I/O). `New(Config)` validates the artists, variants and
@@ -25,13 +34,13 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 
 ## Commands
 ```sh
-go test ./...                 # unit tests + real lsof/afinfo tests (skip if the tools are missing)
+go test ./...                 # unit tests + real lsof/afinfo/afconvert tests (skip if the tools are missing)
 go vet ./... && gofmt -l .
-go run . -dir /tmp/b -state /tmp/b-seen.json   # try it without touching real state
+go run . -dir /tmp/b -state /tmp/b-seen.json -work /tmp/b-work -keep   # try it without touching real state
 go run .                      # watches ~/Music/Logic/Bounces
 ```
-Defaults: `-dir ~/Music/Logic/Bounces`, `-interval 2s`, `-stable 5s`,
-`-state ~/Library/Application Support/bouncebox/seen.json`. `config.yaml` comes
+Defaults: `-dir ~/Music/Logic/Bounces`, `-interval 2s`, `-stable 5s`, `-twin 10s`,
+`-state ~/Library/Application Support/bouncebox/seen.json`, `-work ~/Library/Caches/bouncebox`. `config.yaml` comes
 later; flags are enough for now.
 
 ## Rules (from the plan; don't regress these)

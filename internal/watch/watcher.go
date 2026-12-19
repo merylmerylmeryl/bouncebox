@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -32,7 +33,27 @@ type Config struct {
 	Dir        string
 	Extensions []string      // lowercase, with the leading dot
 	Stable     time.Duration // size and mtime must be unchanged this long
+
+	// TwinWindow is how long a ready file waits for a twin: the same name
+	// with another extension (Logic can bounce WAV and MP3 together). Only
+	// one file per group is reported, preferring compressed formats; the
+	// rest are marked seen. 0 reports every file as soon as it's ready.
+	TwinWindow time.Duration
 }
+
+// twinRank orders twins: lower is preferred. Compressed files skip the
+// conversion step.
+func twinRank(path string) int {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".m4a":
+		return 0
+	case ".mp3":
+		return 1
+	}
+	return 2
+}
+
+func stem(path string) string { return strings.TrimSuffix(path, filepath.Ext(path)) }
 
 // Watcher tracks files across polls. It never holds a file open between
 // polls: each Scan is one os.ReadDir plus a stat per entry.
@@ -49,6 +70,17 @@ type Watcher struct {
 
 	files    map[string]*fileState
 	rejected map[Key]bool // stable, not busy, but afinfo couldn't read it
+
+	// Ready files waiting out TwinWindow, by stem. Not yet in seen, so a
+	// restart rediscovers them instead of dropping them.
+	held     map[string]*twinGroup
+	heldKeys map[Key]bool
+}
+
+type twinGroup struct {
+	since      time.Time // when the first file became ready
+	keys       []Key
+	waitLogged bool
 }
 
 type fileState struct {
@@ -73,6 +105,8 @@ func New(cfg Config, seen *Seen, logger *log.Logger) *Watcher {
 		duration: Duration,
 		files:    make(map[string]*fileState),
 		rejected: make(map[Key]bool),
+		held:     make(map[string]*twinGroup),
+		heldKeys: make(map[Key]bool),
 	}
 }
 
@@ -97,7 +131,6 @@ func (w *Watcher) Scan() ([]Key, error) {
 	}
 	now := w.now()
 	present := make(map[string]bool, len(keys))
-	var ready []Key
 
 	for _, key := range keys {
 		present[key.Path] = true
@@ -110,11 +143,12 @@ func (w *Watcher) Scan() ([]Key, error) {
 				w.log.Printf("new: %s (%d bytes)", key.Path, key.Size)
 			}
 		case st.key != key:
+			w.unhold(st.key)
 			*st = fileState{key: key, stableSince: now}
 			w.log.Printf("changed: %s (%d bytes)", key.Path, key.Size)
 		}
 
-		if w.seen.Has(key) || w.rejected[key] || now.Sub(st.stableSince) < w.cfg.Stable {
+		if w.seen.Has(key) || w.rejected[key] || w.heldKeys[key] || now.Sub(st.stableSince) < w.cfg.Stable {
 			continue
 		}
 
@@ -138,20 +172,98 @@ func (w *Watcher) Scan() ([]Key, error) {
 			continue
 		}
 
-		// If this fails the file stays unseen and is retried next poll.
-		if err := w.seen.Add(key); err != nil {
-			w.log.Printf("seen: %v", err)
-			continue
-		}
-		ready = append(ready, key)
+		w.hold(key, now)
 	}
 
-	for path := range w.files {
+	for path, st := range w.files {
 		if !present[path] {
+			w.unhold(st.key)
 			delete(w.files, path)
 		}
 	}
-	return ready, nil
+	return w.release(now), nil
+}
+
+// hold adds a ready file to its twin group.
+func (w *Watcher) hold(k Key, now time.Time) {
+	s := stem(k.Path)
+	g, ok := w.held[s]
+	if !ok {
+		g = &twinGroup{since: now}
+		w.held[s] = g
+	}
+	g.keys = append(g.keys, k)
+	w.heldKeys[k] = true
+}
+
+// unhold drops a held file that changed or vanished before its group was
+// released. If it changed, it becomes ready again under its new key.
+func (w *Watcher) unhold(k Key) {
+	if !w.heldKeys[k] {
+		return
+	}
+	delete(w.heldKeys, k)
+	s := stem(k.Path)
+	g := w.held[s]
+	for i, gk := range g.keys {
+		if gk == k {
+			g.keys = append(g.keys[:i], g.keys[i+1:]...)
+			break
+		}
+	}
+	if len(g.keys) == 0 {
+		delete(w.held, s)
+	}
+}
+
+// release reports one file from each twin group whose window has passed and
+// that has no twin still being written. All of the group's files are marked
+// seen; if that fails, the group is retried next poll.
+func (w *Watcher) release(now time.Time) []Key {
+	var ready []Key
+	for s, g := range w.held {
+		if now.Sub(g.since) < w.cfg.TwinWindow {
+			continue
+		}
+		if p := w.twinInProgress(s); p != "" {
+			if !g.waitLogged {
+				w.log.Printf("twin: waiting for %s to finish", p)
+				g.waitLogged = true
+			}
+			continue
+		}
+		best := g.keys[0]
+		for _, k := range g.keys[1:] {
+			if r, br := twinRank(k.Path), twinRank(best.Path); r < br || (r == br && k.Path < best.Path) {
+				best = k
+			}
+		}
+		if err := w.seen.Add(g.keys...); err != nil {
+			w.log.Printf("seen: %v", err)
+			continue
+		}
+		for _, k := range g.keys {
+			delete(w.heldKeys, k)
+			if k != best {
+				w.log.Printf("twin: skipping %s, keeping %s", filepath.Base(k.Path), filepath.Base(best.Path))
+			}
+		}
+		delete(w.held, s)
+		ready = append(ready, best)
+	}
+	sort.Slice(ready, func(i, j int) bool { return ready[i].Path < ready[j].Path })
+	return ready
+}
+
+// twinInProgress returns the path of a file with this stem that is new but
+// not ready yet (still growing, busy), or "" if there is none.
+func (w *Watcher) twinInProgress(s string) string {
+	for path, st := range w.files {
+		if stem(path) == s && !w.seen.Has(st.key) && !w.rejected[st.key] && !w.heldKeys[st.key] {
+			return path
+		}
+	}
+	return ""
 }
 
 // Run scans every interval until ctx is done, calling onReady for each

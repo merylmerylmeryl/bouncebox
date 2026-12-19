@@ -118,7 +118,7 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 
 **Mac pipeline**
 - **✅ Night 2: parser.** Pure Go package (`parser/`) with table-driven tests built from all 37 real filenames (names faked), plus artist and title aliases. Checked against the real bounce folder.
-- **Night 3: convert.** afconvert to .m4a; twin grouping.
+- **✅ Night 3: convert.** afconvert to .m4a (output duration checked, temp dir cleaned up on failure); twin grouping in the watcher. Real WAV: 42 MB → 5.0 MB in about 1s. The WAV+MP3 bounce itself is still untraced.
 - **Night 4: S3 + catalog.** Bucket, two IAM users, upload with a random key, catalog.json written atomically.
 - **Night 5: notify.** ntfy push, generic title; test whether `Click: bouncebox://sync` opens anything (it will once the app exists).
 - **Nights 6–7: harden.** SQLite state and retry queue, launchd plist, logging, sleep and Wi-Fi tests, check that launchd can read the Music folder.

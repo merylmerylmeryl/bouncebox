@@ -23,6 +23,7 @@ type harness struct {
 	clock    *fakeClock
 	busy     bool
 	badAudio map[string]bool
+	twin     time.Duration // TwinWindow for the next restart
 	w        *Watcher
 }
 
@@ -47,7 +48,7 @@ func (h *harness) restart() {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	w := New(Config{Dir: h.dir, Extensions: DefaultExtensions, Stable: 5 * time.Second},
+	w := New(Config{Dir: h.dir, Extensions: DefaultExtensions, Stable: 5 * time.Second, TwinWindow: h.twin},
 		seen, log.New(io.Discard, "", 0))
 	w.now = h.clock.now
 	w.isBusy = func(string) (bool, error) { return h.busy, nil }
@@ -290,4 +291,108 @@ func TestManyFiles(t *testing.T) {
 	}
 	expect(t, h.poll(10*time.Second), want...)
 	expect(t, h.poll(10*time.Second))
+}
+
+// Twin grouping. Polls are every 2s and Stable is 5s, so a file written at t
+// is ready (and held) at t+6; with a 10s window its group is released at t+16.
+
+func newTwinHarness(t *testing.T) *harness {
+	h := newHarness(t)
+	h.twin = 10 * time.Second
+	h.restart()
+	return h
+}
+
+func TestTwinSingleFileWaitsOutWindow(t *testing.T) {
+	h := newTwinHarness(t)
+	h.write("Song.wav", 100)
+	expect(t, h.poll(14*time.Second)) // ready at 6, held until 16
+	expect(t, h.scan(), "Song.wav")   // t=16
+	expect(t, h.poll(20*time.Second))
+}
+
+func TestTwinPrefersMP3AndMarksBothSeen(t *testing.T) {
+	h := newTwinHarness(t)
+	h.write("Song.wav", 100)
+	expect(t, h.poll(4*time.Second))
+	h.write("Song.mp3", 10) // t=6: WAV becomes ready now, MP3 at 12
+	expect(t, h.poll(8*time.Second))
+	expect(t, h.scan(), "Song.mp3") // t=16
+	expect(t, h.poll(20*time.Second))
+
+	h.restart()
+	expect(t, h.poll(30*time.Second))
+}
+
+func TestTwinMP3ReadyFirst(t *testing.T) {
+	h := newTwinHarness(t)
+	h.write("Song.mp3", 10)
+	expect(t, h.poll(4*time.Second))
+	h.write("Song.wav", 100)
+	expect(t, h.poll(30*time.Second), "Song.mp3")
+}
+
+func TestTwinWaitsForTwinStillBeingWritten(t *testing.T) {
+	h := newTwinHarness(t)
+	h.write("Song.wav", 100)
+	expect(t, h.poll(4*time.Second))
+	// t=6..20: the MP3 keeps growing past the WAV's window (16).
+	for size := 10; size <= 80; size += 10 {
+		h.write("Song.mp3", size)
+		expect(t, h.scan())
+		h.clock.advance(2 * time.Second)
+	}
+	// Last write at t=20; MP3 ready at 26 and released with the WAV then.
+	expect(t, h.poll(2*time.Second)) // t=22, 24
+	expect(t, h.scan(), "Song.mp3")
+	expect(t, h.poll(20*time.Second))
+}
+
+func TestTwinRestartDuringHoldDoesNotDrop(t *testing.T) {
+	h := newTwinHarness(t)
+	h.write("Song.wav", 100)
+	expect(t, h.poll(6*time.Second)) // held at 6, not yet seen
+	h.restart()
+	expect(t, h.poll(30*time.Second), "Song.wav")
+}
+
+func TestTwinRebounceDuringHold(t *testing.T) {
+	h := newTwinHarness(t)
+	h.write("Song.wav", 100)
+	expect(t, h.poll(6*time.Second)) // held at 6
+	h.write("Song.wav", 200)         // re-bounced at 8
+	expect(t, h.poll(30*time.Second), "Song.wav")
+	if len(h.w.held) != 0 || len(h.w.heldKeys) != 0 {
+		t.Fatalf("held = %v, heldKeys = %v, want empty", h.w.held, h.w.heldKeys)
+	}
+	if !h.w.seen.Has(Key{Path: h.path("Song.wav"), Size: 200, ModTime: modTime(t, h.path("Song.wav"))}) {
+		t.Fatal("re-bounced version not marked seen")
+	}
+}
+
+func TestTwinDeletedDuringHold(t *testing.T) {
+	h := newTwinHarness(t)
+	h.write("Song.wav", 100)
+	h.write("Song.mp3", 10)
+	expect(t, h.poll(6*time.Second)) // both held at 6
+	if err := os.Remove(h.path("Song.mp3")); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, h.poll(30*time.Second), "Song.wav")
+}
+
+func TestTwinDifferentNamesDontGroup(t *testing.T) {
+	h := newTwinHarness(t)
+	h.write("A.wav", 100)
+	h.write("B.mp3", 10)
+	expect(t, h.poll(30*time.Second), "A.wav", "B.mp3")
+}
+
+func modTime(t *testing.T, path string) int64 {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.ModTime().UnixNano()
 }
