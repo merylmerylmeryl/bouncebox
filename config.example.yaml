@@ -1,0 +1,31 @@
+# Copy to ~/Library/Application Support/bouncebox/config.yaml and edit.
+# That file is personal: it holds your artist names and bucket.
+# Matching is case-insensitive everywhere.
+
+# Canonical spellings, shown in the app.
+artists:
+  - Nova Kite
+  - GLASSWING
+
+# Optional. Replaces the defaults (no vox, no guitar) when set.
+# variants:
+#   - no vox
+#   - no guitar
+#   - instrumental
+
+# Optional. Typo or other spelling -> canonical artist.
+artist_aliases:
+  nova kit: Nova Kite
+
+# Optional. Fix a title for one artist; the variant is kept.
+title_aliases:
+  - artist: Nova Kite
+    from: PAPR MOON
+    to: PAPER MOON
+
+# Optional. Without a bucket, bounces are parsed and converted but not uploaded.
+# See docs/aws-setup.md.
+s3:
+  bucket: bouncebox-songs-xxxxxxxx
+  region: us-east-1
+  profile: bouncebox

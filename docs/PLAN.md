@@ -71,21 +71,28 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 {
   "updated": "2026-12-18T22:41:00Z",
   "tracks": [{
-    "id": "trk_8f3a",
+    "id": "trk_8bfbee6934a2",
     "artist": "Nova Kite",
     "title": "PAPER MOON",
     "variant": null,
     "versions": [
-      {"id": "ver_c21", "version": "3.1", "date": "2026-12-17",
-       "key": "songs/9b7e2d.m4a", "duration": 159.2, "bytes": 5012345,
-       "source": "111 nova kite - PAPER MOON - v3.1 12-17-26.wav"}
+      {"id": "ver_c21d0e9a4b17", "version": "3.1", "date": "2026-12-17",
+       "key": "songs/9b7e2d…(32 hex).m4a", "duration": 159.2, "bytes": 5012345,
+       "source": "111 nova kite - PAPER MOON - v3.1 12-17-26.wav",
+       "added": "2026-12-18T22:41:00Z"}
     ]
   }],
-  "unsorted": []
+  "unsorted": [
+    {"source": "vox - MAIN #31.aif", "reason": "no known artist, no version", "added": "2026-12-18T22:41:00Z"}
+  ]
 }
 ```
-- Track IDs are stable: derived from the track identity, so they survive re-parses.
-- The daemon rewrites the catalog after each upload: write to a temp key, then copy over `catalog.json`, so the phone never reads a half-written file.
+- Track IDs are stable: `trk_` + the first 12 hex characters of sha256(artist, title, variant), lower-cased, so they survive re-parses. A test pins the value.
+- Versions are newest first: highest version, then date, then `added` (upload time). `date` is null when the name has none.
+- Re-bouncing the same version number replaces that entry. The old object stays in the bucket.
+- `unsorted` lists names that didn't parse. They aren't uploaded; they're listed so the phone can show what was skipped.
+- The daemon's local `catalog.json` is the source of truth, and it's published after each change. A single S3 PUT replaces an object atomically, so the phone sees the old or the new catalog, never half of one. That makes the planned temp-key-then-copy step unnecessary. The catalog is served with `Cache-Control: no-cache`.
+- If the local catalog is missing, the daemon starts from the one in S3, so it never publishes an empty catalog over the phone's library.
 
 ## How the app reads S3
 - **MVP:** a second IAM user with read-only access (s3:GetObject on this bucket). Its keys are entered once in the app's settings and stored in the iOS Keychain. The app signs its requests. Fine for a personal app.
@@ -107,7 +114,7 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - **Twin grouping:** if a WAV and an MP3 of the same name arrive within 10s, upload one (prefer the compressed file).
 - **Converter:** `/usr/bin/afconvert -f m4af -d aac@48000 -b 256000 in.wav out.m4a`; skip for .m4a/.mp3; temp dir, deleted on failure. (Verified Dec 18: 42 MB WAV → 5.0 MB m4a, plays on the phone.)
 - **Uploader:** AWS SDK for Go v2; key `songs/<random-id>.m4a`; Content-Type `audio/mp4`; no Content-Disposition. Bucket: Block Public Access on, encryption on. **No auto-expire lifecycle rule on songs**, since the player library depends on them (the catalog can be pruned deliberately later).
-- **Credentials:** write user (PutObject/GetObject) for the Mac in `~/.aws/credentials`, with `AWS_PROFILE` in the launchd plist; separate read-only user for the phone. Never in the repo.
+- **Credentials:** write user (PutObject/GetObject on `songs/*` and `catalog.json`, plus ListBucket) for the Mac in `~/.aws/credentials`, named by `s3.profile` in `config.yaml`; separate read-only user for the phone. Never in the repo. Policies: `docs/aws-setup.md`.
 - **Notifier:** POST to `https://ntfy.sh/<random-topic>`; title `New bounce HH:MM`; no song names; `Click: bouncebox://sync` (or a presigned URL as the fallback).
 - **State store:** SQLite in `~/Library/Application Support/bouncebox/`: status (pending, uploaded, cataloged, notified), parsed fields, S3 key, timestamps. Retry queue on wake and restart.
 - **Running:** LaunchAgent plist (RunAtLoad, KeepAlive, EnvironmentVariables); log at `~/Library/Logs/bouncebox.log`.
@@ -119,7 +126,7 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 **Mac pipeline**
 - **✅ Night 2: parser.** Pure Go package (`parser/`) with table-driven tests built from all 37 real filenames (names faked), plus artist and title aliases. Checked against the real bounce folder.
 - **✅ Night 3: convert.** afconvert to .m4a (output duration checked, temp dir cleaned up on failure); twin grouping in the watcher. Real WAV: 42 MB → 5.0 MB in about 1s. The WAV+MP3 bounce itself is still untraced.
-- **Night 4: S3 + catalog.** Bucket, two IAM users, upload with a random key, catalog.json written atomically.
+- **Night 4: S3 + catalog.** Bucket, two IAM users, upload with a random key, catalog.json written atomically. Code done and tested against a fake S3. Setup steps are in `docs/aws-setup.md`. Still to do: create the AWS resources and run against the real bucket.
 - **Night 5: notify.** ntfy push, generic title; test whether `Click: bouncebox://sync` opens anything (it will once the app exists).
 - **Nights 6–7: harden.** SQLite state and retry queue, launchd plist, logging, sleep and Wi-Fi tests, check that launchd can read the Music folder.
 
