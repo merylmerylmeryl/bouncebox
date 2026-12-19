@@ -43,16 +43,17 @@ Logic Pro ──bounce──> ~/Music/Logic/Bounces/
 - **Ignore the past.** On first run, record existing files as already seen. Keep a "seen" set from night 1 so rescans never re-upload.
 - **Absolute paths for every tool.** launchd's PATH is only /usr/bin:/bin:/usr/sbin:/sbin. Use `/usr/bin/afconvert`, `/usr/bin/afinfo`, `/usr/sbin/lsof`.
 - **Short-lived links.** ntfy.sh topics are readable by anyone who knows the name, and ntfy.sh caches messages. Use a long random topic name and 24h presigned URLs. Accept that the link passes through ntfy.sh.
+- **No song names leave the Mac except inside S3.** ntfy.sh only ever sees a generic title ("New bounce 22:41") and a presigned URL. The URL contains the S3 key, so keys are random IDs, not song slugs. Song names live only in the local SQLite state. Self-hosting ntfy was considered and skipped: it needs a public HTTPS host (a ~$5/mo VPS or a tunnel), and iOS pushes still go through ntfy.sh's APNs relay anyway.
 
 ## Components
 - **Watch folder:** `~/Music/Logic/Bounces` (Logic's default bounce folder; originally planned as `~/Bounces`). Confirm Logic keeps bouncing here across projects. Logic often defaults to each project's own Bounces folder.
 - **Filter:** .wav .aif .aiff .mp3 .m4a .caf; skip names starting with `.`. Normalize filenames to Unicode NFC before making slugs.
 - **Twin grouping:** if WAV and MP3 of the same name arrive within 10s, send one push (prefer the smaller compressed file as the source).
 - **Converter:** `/usr/bin/afconvert -f m4af -d aac@48000 -b 256000 in.wav out.m4a` (forcing 48 kHz avoids AAC rejecting 88.2/96 kHz input). Skip conversion for .m4a/.mp3. Write to a temp dir; delete it on failure.
-- **Uploader:** AWS SDK for Go v2. Key `songs/<slug>/<YYYY-MM-DD_HHMM>.m4a`, Content-Type `audio/mp4`, no Content-Disposition (so it plays in Safari instead of downloading). Bucket: Block Public Access on, default encryption on, lifecycle rule to expire after 90 days.
+- **Uploader:** AWS SDK for Go v2. Key `songs/<random-id>.m4a` (opaque, because the key appears in the presigned URL that passes through ntfy.sh; no `x-amz-meta-*` song name either, since anyone holding the URL sees those headers). The bucket name must not identify you or your artists either, Content-Type `audio/mp4`, no Content-Disposition (so it plays in Safari instead of downloading). Bucket: Block Public Access on, default encryption on, lifecycle rule to expire after 90 days.
 - **Credentials:** dedicated IAM user with only s3:PutObject and s3:GetObject on this bucket; named profile in `~/.aws/credentials`; `AWS_PROFILE` set in the launchd plist. Never in the repo.
-- **Notifier:** POST to `https://ntfy.sh/<random-topic>`. Title = song name + time, RFC 2047-encoded if it has non-ASCII characters (`=?UTF-8?B?...?=`). `Click:` header = presigned URL.
-- **State store (milestone 5):** SQLite in `~/Library/Application Support/bouncebox/`: key → status (pending, uploaded, notified), S3 key, timestamps. It's the retry queue. On wake or restart, retry pending items and regenerate expired URLs.
+- **Notifier:** POST to `https://ntfy.sh/<random-topic>`. Title = generic `New bounce HH:MM` (ASCII, so no RFC 2047 encoding needed); the body is generic too. Never put a song or artist name in any ntfy header or body. `Click:` header = presigned URL.
+- **State store (milestone 5):** SQLite in `~/Library/Application Support/bouncebox/`: key → status (pending, uploaded, notified), song name, S3 key (random ID), timestamps. It is the only place that maps S3 IDs back to song names. It's the retry queue. On wake or restart, retry pending items and regenerate expired URLs.
 - **Running:** LaunchAgent plist (RunAtLoad, KeepAlive, EnvironmentVariables); logs to `~/Library/Logs/bouncebox.log`.
 - **Config:** `config.yaml`: watch dir, extensions, stability seconds, bucket, region, profile, topic, bitrate.
 
@@ -73,7 +74,9 @@ Logic Pro ──bounce──> ~/Music/Logic/Bounces/
 
 **Nights 5–6: harden.** SQLite state and retry queue, backoff, launchd plist, logging, first-run baseline, sleep and Wi-Fi tests, disk-full handling.
 
-**Later: library view.** A private web page or podcast RSS feed listing versions by song. Needs longer-lived access (CloudFront signed URLs or regenerating the feed), because presigned links expire.
+**Later: library view.** A private web page or podcast RSS feed listing versions by song (names come from the local SQLite state, since S3 keys are opaque). Needs longer-lived access (CloudFront signed URLs or regenerating the feed), because presigned links expire.
+
+**Optional, later: self-hosted ntfy.** Only if links passing through ntfy.sh become unacceptable. Needs a public HTTPS host and `upstream-base-url: https://ntfy.sh` so iOS still gets instant pushes (ntfy.sh then sees only a message ID, not content).
 
 **Portfolio.** README with the architecture diagram and the design decisions above (they're good interview material), tests, a 1-minute demo video, and a resume line.
 

@@ -44,6 +44,9 @@ later; flags are enough for now.
   retried. It must not crash the daemon or drop a bounce.
 - **Secrets never go in the repo**: AWS creds live in a named profile in `~/.aws/credentials`, and the
   ntfy topic name is effectively a password.
+- **No song or artist names reach ntfy.sh.** Notification titles and bodies are
+  generic (`New bounce HH:MM`), and S3 keys are random IDs, because the key is in
+  the presigned URL. Song names live only in local state.
 - **The repo is public: no personal details.** Before committing logs, traces or
   examples from real bounces, replace real artist and track names with fake ones
   (e.g. "nova kite - PAPER MOON"), and replace the home path with `/Users/me`.
