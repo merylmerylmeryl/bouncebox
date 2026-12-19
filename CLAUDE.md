@@ -44,6 +44,9 @@ later; flags are enough for now.
   retried. It must not crash the daemon or drop a bounce.
 - **Secrets never go in the repo**: AWS creds live in a named profile in `~/.aws/credentials`, and the
   ntfy topic name is effectively a password.
+- **The repo is public: no personal details.** Before committing logs, traces or
+  examples from real bounces, replace real artist and track names with fake ones
+  (e.g. "nova kite - PAPER MOON"), and replace the home path with `/Users/me`.
 - Tests use the fake clock and fake busy/duration hooks in `watcher_test.go`;
   don't add `time.Sleep`-based tests for watcher logic.
 
@@ -58,6 +61,6 @@ later; flags are enough for now.
 Real bounces land in `~/Music/Logic/Bounces` (Logic's default). The plan
 originally said `~/Bounces` to avoid macOS privacy prompts. Check that the
 launchd-run daemon can read `~/Music/...` without a prompt once the plist exists.
-Real filenames look like `____NOVA KITE - STATIC HEART v1.4 12-08-26.wav` and
+Real filenames (names faked here) look like `____NOVA KITE - STATIC HEART v1.4 12-08-26.wav` and
 `111 nova kite - PAPER MOON - v2.0 12-10-26.wav`. They have spaces,
 punctuation like `;(`, and prefixes like `____` and `111`, so slugging (night 2) must handle them.
