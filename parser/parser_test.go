@@ -69,14 +69,14 @@ func TestParseRealNames(t *testing.T) {
 		{"vox - MAIN #31.aif", nil},
 		{"vox 8bit - shouty parts and final melody #66.aif", nil},
 	}
-	p := New(testArtists, nil)
+	p := mustNew(t, Config{Artists: testArtists})
 	for _, c := range cases {
 		check(t, p, c.name, c.want)
 	}
 }
 
 func TestParseEdgeCases(t *testing.T) {
-	p := New(testArtists, nil)
+	p := mustNew(t, Config{Artists: testArtists})
 	cases := []struct {
 		name string
 		want *want
@@ -117,7 +117,7 @@ func TestParseEdgeCases(t *testing.T) {
 }
 
 func TestReason(t *testing.T) {
-	p := New(testArtists, nil)
+	p := mustNew(t, Config{Artists: testArtists})
 	r := p.Parse("PAPER MOON - this is fine.wav")
 	if r.OK || r.Reason != "no known artist, no version" {
 		t.Errorf("got OK=%v Reason=%q", r.OK, r.Reason)
@@ -125,12 +125,79 @@ func TestReason(t *testing.T) {
 }
 
 func TestCustomVariants(t *testing.T) {
-	p := New(testArtists, []string{"instrumental"})
+	p := mustNew(t, Config{Artists: testArtists, Variants: []string{"instrumental"}})
 	check(t, p, "nova kite - PAPER MOON (instrumental) v1.0 12-07-26.wav",
 		&want{"Nova Kite", "PAPER MOON", "instrumental", 1, 0, day(12, 7)})
 	// Defaults are replaced, not extended.
 	check(t, p, "nova kite - PAPER MOON - no vox - v1.0 12-07-26.wav",
 		&want{"Nova Kite", "PAPER MOON - no vox", "", 1, 0, day(12, 7)})
+}
+
+func TestAliases(t *testing.T) {
+	p := mustNew(t, Config{
+		Artists:       testArtists,
+		ArtistAliases: map[string]string{"nova kit": "Nova Kite", "GLASWING": "glasswing"},
+		TitleAliases: []TitleAlias{
+			{Artist: "Nova Kite", From: "PAPR MOON", To: "PAPER MOON"},
+			{Artist: "nova kit", From: "statik heart", To: "STATIC HEART"}, // via an artist alias
+			{Artist: "GLASSWING", From: "moth qeen", To: "MOTH QUEEN"},
+		},
+	})
+	nk, gw := "Nova Kite", "GLASSWING"
+	cases := []struct {
+		name string
+		want *want
+	}{
+		// Artist alias, any case, comes back canonical.
+		{"111 NOVA KIT - PAPER MOON v1.0 12-07-26.wav", &want{nk, "PAPER MOON", "", 1, 0, day(12, 7)}},
+		{"____glaswing - DEN v1.3 12-07-26.wav", &want{gw, "DEN", "", 1, 3, day(12, 7)}},
+		// Title alias, any case; the variant is kept.
+		{"111 nova kite - papr moon - v2.0 12-10-26.wav", &want{nk, "PAPER MOON", "", 2, 0, day(12, 10)}},
+		{"111 nova kite - PAPR MOON (no vox) v2.0 12-10-26.wav", &want{nk, "PAPER MOON", "no vox", 2, 0, day(12, 10)}},
+		// Artist alias and title alias together.
+		{"111 nova kit - PAPR MOON v2.0 12-10-26.wav", &want{nk, "PAPER MOON", "", 2, 0, day(12, 10)}},
+		{"111 nova kite - STATIK HEART v1.0 12-07-26.wav", &want{nk, "STATIC HEART", "", 1, 0, day(12, 7)}},
+		// Title aliases are per artist.
+		{"111 GLASSWING - PAPR MOON v1.0 12-07-26.wav", &want{gw, "PAPR MOON", "", 1, 0, day(12, 7)}},
+		{"111 nova kite - moth qeen v1.0 12-07-26.wav", &want{nk, "moth qeen", "", 1, 0, day(12, 7)}},
+		// Whole title only, not a substring.
+		{"111 nova kite - PAPR MOON - reprise v1.0 12-07-26.wav", &want{nk, "PAPR MOON - reprise", "", 1, 0, day(12, 7)}},
+		// Aliases don't rescue a name missing a version.
+		{"111 nova kit - PAPR MOON 12-07-26.wav", nil},
+	}
+	for _, c := range cases {
+		check(t, p, c.name, c.want)
+	}
+}
+
+func TestConfigErrors(t *testing.T) {
+	for name, c := range map[string]Config{
+		"empty artist":            {Artists: []string{"Nova Kite", " "}},
+		"artist twice":            {Artists: []string{"Nova Kite", "NOVA KITE"}},
+		"empty variant":           {Artists: testArtists, Variants: []string{""}},
+		"alias to unknown artist": {Artists: testArtists, ArtistAliases: map[string]string{"nova kit": "Nova Kyte"}},
+		"empty artist alias":      {Artists: testArtists, ArtistAliases: map[string]string{"": "Nova Kite"}},
+		"alias shadows artist":    {Artists: testArtists, ArtistAliases: map[string]string{"glasswing": "Nova Kite"}},
+		"title alias, bad artist": {Artists: testArtists, TitleAliases: []TitleAlias{{"Nobody", "a", "b"}}},
+		"title alias, empty from": {Artists: testArtists, TitleAliases: []TitleAlias{{"Nova Kite", " ", "b"}}},
+		"title alias, empty to":   {Artists: testArtists, TitleAliases: []TitleAlias{{"Nova Kite", "a", ""}}},
+		"title aliased two ways":  {Artists: testArtists, TitleAliases: []TitleAlias{{"Nova Kite", "a", "b"}, {"nova kite", "A", "c"}}},
+	} {
+		if _, err := New(c); err == nil {
+			t.Errorf("%s: New succeeded, want error", name)
+		}
+	}
+	// Repeating an identical alias is fine.
+	mustNew(t, Config{Artists: testArtists, TitleAliases: []TitleAlias{{"Nova Kite", "a", "b"}, {"nova kite", "A", "b"}}})
+}
+
+func mustNew(t *testing.T, c Config) *Parser {
+	t.Helper()
+	p, err := New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestVersionLess(t *testing.T) {

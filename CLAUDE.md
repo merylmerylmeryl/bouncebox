@@ -8,15 +8,20 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - **Night 1 (watch + detect): done.** Verified against real offline, re-bounce,
   and real-time bounces, with "Add to Project Audio Files" on
   (`docs/logic-observations.md`). Phone smoke test passed (ntfy Click opens Safari, and playback continues when locked).
-  WAV+MP3 together waits for twin grouping (night 2). Non-ASCII names are unit-tested only (low priority).
-- Next: night 2 (afconvert to .m4a, WAV/MP3 twin grouping), night 3 (S3),
-  night 4 (ntfy), nights 5–6 (SQLite state, launchd, hardening).
+  WAV+MP3 together waits for twin grouping (night 3). Non-ASCII names are unit-tested only (low priority).
+- **Night 2 (parser + aliases): done.** Checked against every real bounce name. Not yet
+  wired into `main.go`. The artist list and aliases will come from `config.yaml`.
+- Next: night 3 (afconvert to .m4a, WAV/MP3 twin grouping), night 4 (S3 + catalog),
+  night 5 (ntfy), nights 6–7 (SQLite state, launchd, hardening).
 
 ## Layout
 - `main.go`: flags, first-run baseline, signal handling. Prints `ready: <path>` to stdout; logs go to stderr.
 - `internal/watch/watcher.go`: poll loop. `Scan()` does one poll and returns the keys that became ready.
 - `internal/watch/ready.go`: `OpenForWriting` (lsof) and `Duration` (afinfo).
-- `internal/watch/seen.go`: persisted seen set (JSON for now; SQLite replaces it in milestone 5).
+- `internal/watch/seen.go`: persisted seen set (JSON for now; SQLite replaces it in milestone 6).
+- `parser/`: pure filename parser (no I/O). `New(Config)` validates the artists, variants and
+  aliases. `Parse(name)` returns the fields, or `OK=false` with a `Reason` (the name isn't uploaded).
+  Its tests use real bounce names with the artist and track names faked.
 
 ## Commands
 ```sh

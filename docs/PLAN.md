@@ -1,108 +1,163 @@
-# Bouncebox: Logic Bounce → iPhone Pipeline
+# Bouncebox: Logic Bounce → My Own iPhone Music Player
 
-_Plan v2, Dec 18, 2026 (revised after independent review)_
-
-> **Change since v2:** the watch folder is `~/Music/Logic/Bounces` (where Logic
-> already bounces), not `~/Bounces`. The plan picked `~/Bounces` to avoid
-> privacy prompts, so check that launchd can read this folder.
+_Plan v3, Dec 18, 2026. Merges the repo plan (night 1 results, privacy decisions) with the player and filename-parser design._
 
 ## Goal
-When I bounce a song in Logic Pro, a push notification lands on my iPhone within about a minute. One tap plays it. No AirDrop, no Files app, no Apple Music subscription.
+When I bounce a song in Logic Pro, the file ends up **stored on my iPhone inside my own music player** within about a minute, playable offline. The player reads the filename to work out artist, song, variant and version, files the bounce under the right track, and **replaces the old version with the new one in every playlist** (older versions stay in that track's history). A push notification tells me it arrived. No AirDrop, no Files app, no Apple Music subscription.
 
 ## Requirements
 1. Detect new bounces automatically.
 2. Never touch a file until Logic has finished writing it.
 3. No manual step to get it to the phone.
-4. One-tap playback.
-5. Re-bouncing a song counts as a new version.
-6. Survive sleep, Wi-Fi drops and reboots without losing a bounce.
-7. Private (unreleased music) and cheap (cents a month).
+4. Files stored on the phone for offline playback, with background and lock-screen playback.
+5. Smart library: parse filenames, group versions under one track, newest version wins in playlists.
+6. Re-bouncing a song counts as a new version.
+7. Survive sleep, Wi-Fi drops and reboots without losing a bounce.
+8. Private (unreleased music) and cheap.
 
 ## Architecture
 ```
 Logic Pro ──bounce──> ~/Music/Logic/Bounces/
                          │
-          [bouncebox: Go daemon, run by launchd]
-   1. poll folder every 2s (os.ReadDir; no file handles held)
-   2. ready check: no process has it open for WRITING (lsof, ignoring own PID)
-      + size/mtime unchanged 5s + afinfo reads a duration
-   3. dedup key = path + size + mtime; group WAV/MP3 twins by base name (10s window)
-   4. convert → AAC .m4a with afconvert (built into macOS)
-   5. upload → private S3 bucket
-   6. presigned URL, 24h expiry
-   7. ntfy push, Click: <url>
+          [bouncebox: Go daemon on the Mac, run by launchd]
+   1. poll folder every 2s                                  ✅ night 1
+   2. ready check (lsof write mode, 5s stable, afinfo)      ✅ night 1
+   3. seen set (path + size + mtime)                        ✅ night 1
+   4. parse filename → artist / title / variant / version / date
+   5. convert → AAC .m4a (afconvert)
+   6. upload audio → private S3, key songs/<random-id>.m4a
+   7. update catalog.json in S3 (all tracks + versions + song names)
+   8. ntfy push: generic title, Click opens the app
+                         │
                          ▼
-            iPhone ntfy app ──tap──> Safari plays it
+          [Bouncebox Player: SwiftUI app on the iPhone]
+   - fetch catalog.json, diff against local library
+   - download new versions into the app's own storage
+   - newest version replaces old in every playlist
+   - plays offline; background + lock-screen controls
 ```
 
-## Key design decisions (and why)
-- **Poll instead of fsnotify.** On macOS, fsnotify (kqueue) opens a file handle on every file in the folder. That makes the daemon show up in `lsof` for every file, and it runs out of handles (launchd's default limit is 256) as the folder grows. Polling one folder every 2s is cheap, holds nothing open, and still feels instant. fsnotify can come back later as an optimization.
-- **"Is Logic still writing?" = lsof write mode.** Check `lsof -F pa <file>` and treat the file as busy only if some *other* process has it open with access mode `w` or `u`. Logic can hold a finished file open read-only (for example with "Add to Project Audio Files" checked), so "any process has it open" would wait forever. Size/mtime stability and `afinfo` are backup checks.
-- **Verify Logic's behavior before writing logic.** Whether Logic writes in place, writes a temp file and renames it, or rewrites the WAV header at the end is unverified. Night 1 starts by watching real bounces with `sudo fs_usage -w -f filesys Logic`.
-- **Dedup on path + size + mtime, not content hash.** A byte-identical re-bounce still counts as a new version (requirement 5).
-- **Ignore the past.** On first run, record existing files as already seen. Keep a "seen" set from night 1 so rescans never re-upload.
-- **Absolute paths for every tool.** launchd's PATH is only /usr/bin:/bin:/usr/sbin:/sbin. Use `/usr/bin/afconvert`, `/usr/bin/afinfo`, `/usr/sbin/lsof`.
-- **Short-lived links.** ntfy.sh topics are readable by anyone who knows the name, and ntfy.sh caches messages. Use a long random topic name and 24h presigned URLs. Accept that the link passes through ntfy.sh.
-- **No song names leave the Mac except inside S3.** ntfy.sh only ever sees a generic title ("New bounce 22:41") and a presigned URL. The URL contains the S3 key, so keys are random IDs, not song slugs. Song names live only in the local SQLite state. Self-hosting ntfy was considered and skipped: it needs a public HTTPS host (a ~$5/mo VPS or a tunnel), and iOS pushes still go through ntfy.sh's APNs relay anyway.
+**Why it works on iOS:** every iPhone app is sandboxed and can't see the Mac or other apps' files. The player doesn't need special access. The Mac daemon publishes a catalog, and the app knows where to look for it and downloads what's new.
 
-## Components
-- **Watch folder:** `~/Music/Logic/Bounces` (Logic's default bounce folder; originally planned as `~/Bounces`). Confirm Logic keeps bouncing here across projects. Logic often defaults to each project's own Bounces folder.
-- **Filter:** .wav .aif .aiff .mp3 .m4a .caf; skip names starting with `.`. Normalize filenames to Unicode NFC before making slugs.
-- **Twin grouping:** if WAV and MP3 of the same name arrive within 10s, send one push (prefer the smaller compressed file as the source).
-- **Converter:** `/usr/bin/afconvert -f m4af -d aac@48000 -b 256000 in.wav out.m4a` (forcing 48 kHz avoids AAC rejecting 88.2/96 kHz input). Skip conversion for .m4a/.mp3. Write to a temp dir; delete it on failure.
-- **Uploader:** AWS SDK for Go v2. Key `songs/<random-id>.m4a` (opaque, because the key appears in the presigned URL that passes through ntfy.sh; no `x-amz-meta-*` song name either, since anyone holding the URL sees those headers). The bucket name must not identify you or your artists either, Content-Type `audio/mp4`, no Content-Disposition (so it plays in Safari instead of downloading). Bucket: Block Public Access on, default encryption on, lifecycle rule to expire after 90 days.
-- **Credentials:** dedicated IAM user with only s3:PutObject and s3:GetObject on this bucket; named profile in `~/.aws/credentials`; `AWS_PROFILE` set in the launchd plist. Never in the repo.
-- **Notifier:** POST to `https://ntfy.sh/<random-topic>`. Title = generic `New bounce HH:MM` (ASCII, so no RFC 2047 encoding needed); the body is generic too. Never put a song or artist name in any ntfy header or body. `Click:` header = presigned URL.
-- **State store (milestone 5):** SQLite in `~/Library/Application Support/bouncebox/`: key → status (pending, uploaded, notified), song name, S3 key (random ID), timestamps. It is the only place that maps S3 IDs back to song names. It's the retry queue. On wake or restart, retry pending items and regenerate expired URLs.
-- **Running:** LaunchAgent plist (RunAtLoad, KeepAlive, EnvironmentVariables); logs to `~/Library/Logs/bouncebox.log`.
-- **Config:** `config.yaml`: watch dir, extensions, stability seconds, bucket, region, profile, topic, bitrate.
+## Key design decisions (and why)
+- **Poll instead of fsnotify.** fsnotify (kqueue) holds a handle on every file, shows up in `lsof`, and hits launchd's 256-handle limit as the folder grows. Polling every 2s holds nothing open and still feels instant.
+- **"Is Logic still writing?" = lsof write mode**, ignoring our own PID. Logic can hold a finished file open read-only ("Add to Project" checked). Size/mtime stability and `afinfo` are backups. Confirmed by real bounces (run 5); see `docs/logic-observations.md`.
+- **Dedup on path + size + mtime, not content hash**, so a byte-identical re-bounce still counts as a new version.
+- **Ignore the past.** First run marks existing files as seen.
+- **Absolute paths for every tool** (launchd's PATH is minimal).
+- **Parsing happens on the Mac, in Go.** Easy to test against real filenames, keeps any AI API key off the phone, and it's the resume-worthy part.
+- **Playlists hold tracks, not files.** A playlist entry points at a track (artist + title + variant). At play time it resolves to that track's newest version, so a new bounce updates every playlist automatically.
+- **Song names never pass through ntfy.sh.** ntfy only sees a generic title ("New bounce 22:41") and a link. S3 keys are random IDs, with no song names in metadata, and the bucket name doesn't identify me. Song names exist only in local state and in `catalog.json` inside the private bucket.
+- **Short-lived links.** Long random ntfy topic; any presigned URL expires in 24h.
+
+## Filename parser (v1 rules, from real bounce names)
+Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____GLASSWING - no vox - MOTH QUEEN v1.2 12-07-26.wav`, `111 nova kite - purr x3 (no vox) v1.0 12-07-26.wav`.
+1. Strip the extension.
+2. Strip sorting junk at the start: leading digits plus space (`111 `) and leading underscores (`____`). Safe because no artist name starts with a digit.
+3. Pull the date off the end: `MM-DD-YY` (optional; an impossible date makes the name unparseable).
+4. Pull the version: `v<major>.<minor>`, as its own segment or stuck to the end of the title. Minor is compared as an integer (v2.10 > v2.9). Must be `v` + digit, so `x3` stays in the title.
+5. Pull variant tags anywhere, as a segment or in parentheses: `no vox`, `no guitar` (extendable list).
+6. Split the rest on ` - `. The first segment is the artist, matched case-insensitively against a known list (from `config.yaml`) and shown in a canonical spelling.
+7. Whatever is left is the title, kept as typed, emoticons included (`u never call ;(`, `purr x3`).
+- **Required:** known artist, version, title. Missing any → unparseable (not uploaded).
+- **Track identity** = artist + title (case-insensitive) + variant. "PAPER MOON (no vox)" is its own track, so an instrumental never replaces the full mix.
+- **Newest version** = highest version number; ties broken by date, then file time.
+- **Version and date are kept and shown**, e.g. "PAPER MOON · v3.1 · 12-17-26". Only the sorting junk is dropped from the display. Original files are never renamed.
+- **Unparseable names** go to an "Unsorted" list with the raw filename, never silently guessed. Optional later: an AI fallback that suggests fields, cached, which I can correct.
+- **Corrections:** an aliases file (e.g. a typo'd title → the canonical title) that the parser checks first.
+
+## catalog.json (the contract between Mac and phone)
+```json
+{
+  "updated": "2026-12-18T22:41:00Z",
+  "tracks": [{
+    "id": "trk_8f3a",
+    "artist": "Nova Kite",
+    "title": "PAPER MOON",
+    "variant": null,
+    "versions": [
+      {"id": "ver_c21", "version": "3.1", "date": "2026-12-17",
+       "key": "songs/9b7e2d.m4a", "duration": 159.2, "bytes": 5012345,
+       "source": "111 nova kite - PAPER MOON - v3.1 12-17-26.wav"}
+    ]
+  }],
+  "unsorted": []
+}
+```
+- Track IDs are stable: derived from the track identity, so they survive re-parses.
+- The daemon rewrites the catalog after each upload: write to a temp key, then copy over `catalog.json`, so the phone never reads a half-written file.
+
+## How the app reads S3
+- **MVP:** a second IAM user with read-only access (s3:GetObject on this bucket). Its keys are entered once in the app's settings and stored in the iOS Keychain. The app signs its requests. Fine for a personal app.
+- **Later (portfolio upgrade):** a tiny Go Lambda behind an HTTPS endpoint that checks a secret token and returns presigned URLs. No AWS keys on the phone.
+
+## Player app (SwiftUI)
+- **Playback:** AVPlayer; audio session category `.playback` plus the "Audio" background mode, so it keeps playing when locked; lock-screen and Control Center controls via MPNowPlayingInfoCenter and MPRemoteCommandCenter.
+- **Storage:** files in the app's Application Support folder (not visible in Files). Local library index in SwiftData or SQLite.
+- **Sync:** on launch, on pull-to-refresh, and when opened from the notification. Fetch the catalog, download missing versions, then update the library. iOS background refresh is unreliable, so don't count on it.
+- **Version policy (default; confirm):** keep the newest version of every track downloaded. Older versions are listed in the track's history and downloaded on demand, then evicted later.
+- **Screens:** Library (tracks grouped by artist, newest version shown), Track (version history, play any version), Playlists, Now Playing.
+- **Smart playlists:** Latest of everything; This week's bounces; Unfinished (no version marked final); By artist; Instrumentals (variant = no vox). A/B compare between the last two versions at the same timestamp comes later.
+- **Notification tap:** the ntfy `Click:` header uses a custom URL scheme (`bouncebox://sync`) to open the app and sync. **Unverified:** whether ntfy on iOS opens custom schemes. Fallback: the tap opens Safari (proven to work), and the app syncs next time it opens.
+- **Distribution:** the Apple Developer Program ($99/yr) is practically required. With a free Apple ID the app must be reinstalled from Xcode every 7 days. Push notifications to my own app (replacing ntfy later) also need it.
+
+## Components (Mac side)
+- **Watch folder:** `~/Music/Logic/Bounces` (Logic's default). Confirm that Logic keeps bouncing here across projects.
+- **Filter:** .wav .aif .aiff .mp3 .m4a .caf; skip names starting with `.`. Normalize to Unicode NFC.
+- **Twin grouping:** if a WAV and an MP3 of the same name arrive within 10s, upload one (prefer the compressed file).
+- **Converter:** `/usr/bin/afconvert -f m4af -d aac@48000 -b 256000 in.wav out.m4a`; skip for .m4a/.mp3; temp dir, deleted on failure. (Verified Dec 18: 42 MB WAV → 5.0 MB m4a, plays on the phone.)
+- **Uploader:** AWS SDK for Go v2; key `songs/<random-id>.m4a`; Content-Type `audio/mp4`; no Content-Disposition. Bucket: Block Public Access on, encryption on. **No auto-expire lifecycle rule on songs**, since the player library depends on them (the catalog can be pruned deliberately later).
+- **Credentials:** write user (PutObject/GetObject) for the Mac in `~/.aws/credentials`, with `AWS_PROFILE` in the launchd plist; separate read-only user for the phone. Never in the repo.
+- **Notifier:** POST to `https://ntfy.sh/<random-topic>`; title `New bounce HH:MM`; no song names; `Click: bouncebox://sync` (or a presigned URL as the fallback).
+- **State store:** SQLite in `~/Library/Application Support/bouncebox/`: status (pending, uploaded, cataloged, notified), parsed fields, S3 key, timestamps. Retry queue on wake and restart.
+- **Running:** LaunchAgent plist (RunAtLoad, KeepAlive, EnvironmentVariables); log at `~/Library/Logs/bouncebox.log`.
+- **Config:** `config.yaml` (gitignored): watch dir, extensions, stability seconds, artists list, variant tags, bucket, region, profile, topic, bitrate.
 
 ## Milestones
-**Night 1: watch and detect (no AWS yet)**
-1. `go mod init bouncebox`; confirm Logic bounces to `~/Music/Logic/Bounces`.
-2. Bounce a song while running `sudo fs_usage -w -f filesys Logic | grep Bounces` in Terminal. Write down what you see: temp names, renames, when the file closes.
-3. Write the poller: list the folder every 2s and log new or changed files.
-4. Add the ready check (lsof write mode ignoring own PID, plus 5s stability) and the seen set. Print `ready: <file>` exactly once.
-5. Test: an offline bounce, a real-time bounce, and re-bouncing over an existing file. Push to GitHub.
-6. 2-minute phone smoke test: install ntfy on the iPhone, subscribe to a random topic, then run `curl -H "Click: <any public .m4a URL>" -d "test" ntfy.sh/<topic>`. Tap it to confirm Safari plays the file, then lock the phone to see whether playback continues.
+**✅ Night 1: watch and detect.** Poller, ready check, persistent seen set, first-run baseline; 26 tests; real-bounce runs 2–5; phone smoke test passed.
 
-**Night 2: convert.** afconvert to .m4a in a temp dir; twin grouping.
+**Mac pipeline**
+- **✅ Night 2: parser.** Pure Go package (`parser/`) with table-driven tests built from all 37 real filenames (names faked), plus artist and title aliases. Checked against the real bounce folder.
+- **Night 3: convert.** afconvert to .m4a; twin grouping.
+- **Night 4: S3 + catalog.** Bucket, two IAM users, upload with a random key, catalog.json written atomically.
+- **Night 5: notify.** ntfy push, generic title; test whether `Click: bouncebox://sync` opens anything (it will once the app exists).
+- **Nights 6–7: harden.** SQLite state and retry queue, launchd plist, logging, sleep and Wi-Fi tests, check that launchd can read the Music folder.
 
-**Night 3: S3.** Bucket, IAM user, profile, lifecycle rule; upload and print a presigned URL; open it on the phone.
+**iPhone player** (decide on the $99 developer account before starting)
+- **P1: play one file.** Xcode project; play a bundled m4a; background audio; lock-screen controls. Proves the hardest iOS parts first.
+- **P2: sync.** Settings screen for the read-only keys (Keychain); fetch catalog.json; download newest versions; show a plain list.
+- **P3: library.** Tracks grouped by artist, newest version shown, version history screen, Unsorted list.
+- **P4: playlists.** Manual playlists of tracks that auto-resolve to the newest version, plus the smart playlists.
+- **P5: polish.** URL scheme from the notification, download-on-demand for old versions, storage cleanup, A/B compare.
 
-**Night 4: notify. MVP done.** ntfy push with Click → tap → plays.
+**Later:** Go Lambda token endpoint to replace phone AWS keys; real push via APNs to replace ntfy; AI fallback for odd filenames.
 
-**Nights 5–6: harden.** SQLite state and retry queue, backoff, launchd plist, logging, first-run baseline, sleep and Wi-Fi tests, disk-full handling.
-
-**Later: library view.** A private web page or podcast RSS feed listing versions by song (names come from the local SQLite state, since S3 keys are opaque). Needs longer-lived access (CloudFront signed URLs or regenerating the feed), because presigned links expire.
-
-**Optional, later: self-hosted ntfy.** Only if links passing through ntfy.sh become unacceptable. Needs a public HTTPS host and `upstream-base-url: https://ntfy.sh` so iOS still gets instant pushes (ntfy.sh then sees only a message ID, not content).
-
-**Portfolio.** README with the architecture diagram and the design decisions above (they're good interview material), tests, a 1-minute demo video, and a resume line.
+**Portfolio:** README with the architecture diagram and these design decisions, tests, a 1-minute demo video (bounce in Logic → phone notification → plays in my player), and a resume line.
 
 ## Test checklist
 - [x] Unit test: ready detector with a file that grows in chunks, then stops
 - [x] Offline bounce, real-time bounce _(runs 2–5; normalize setting not checked)_
-- [ ] WAV + MP3 bounced together → one push
 - [x] Re-bounce the same name → new version _(run 2)_
-- [ ] Filename with spaces and non-ASCII characters _(detection unit-tested; slugging is night 2)_
 - [x] "Add to Project Audio Files" checked → still detected _(run 5)_
+- [ ] Parser: all 13 real filenames produce the expected artist / title / variant / version / date
+- [ ] WAV + MP3 bounced together → one upload
+- [ ] Filename with spaces and non-ASCII characters (detection unit-tested; parsing night 2)
+- [ ] New version replaces old in a playlist on the phone; old version still in history
+- [ ] No-vox version does not replace the full mix
+- [ ] Phone offline (airplane mode) → downloaded songs still play
+- [ ] Locked phone keeps playing in the player app; lock-screen controls work
 - [ ] Wi-Fi off mid-upload; Mac asleep mid-upload; reboot with a pending item
-- [ ] Bounce while daemon is stopped → picked up on start _(unit-tested; confirm under launchd)_
-- [ ] Folder with 300+ files → no errors _(unit-tested with 320)_
+- [ ] Bounce while daemon is stopped → picked up on start (unit-tested; confirm under launchd)
+- [ ] Folder with 300+ files → no errors (unit-tested with 320)
 
 ## Still unverified
-- ~~Exactly how Logic writes bounces~~: answered, see `docs/logic-observations.md`.
-- ~~Whether ntfy's Click opens the link on iOS, and whether Safari keeps playing when locked~~: yes to both (Dec 18 smoke test; see below).
 - Whether the launchd-run daemon can read `~/Music/Logic/Bounces` without a privacy prompt.
+- Whether ntfy on iOS opens a custom URL scheme (`bouncebox://`) from `Click:`.
+- Answered: how Logic writes bounces (`docs/logic-observations.md`); ntfy Click opens Safari and playback continues when locked (Dec 18 smoke test).
 
-## Phone smoke test result (Dec 18)
-ntfy push with `Click:` pointing at a 2:39 bounce converted with the exact
-night-2 afconvert command (AAC, 48 kHz, 256 kbps, 5.0 MB from a 42 MB WAV),
-served from the Mac over the LAN. Tapping the notification opened Safari and
-the song played. It kept playing with the screen locked. The server supported
-byte-range requests, which iOS Safari needs for media, so S3 (which also supports
-them) should behave the same.
+## Open decisions
+- Apple Developer Program ($99/yr) before starting the player?
+- Version policy: keep only the newest version downloaded (default), or keep every version on the phone?
 
 ## Cost
-About 8 MB per 4-minute song at 256 kbps. S3: cents a month. ntfy.sh: free.
+About 5–8 MB per song. S3 storage: cents a month at this volume. ntfy.sh: free. Apple Developer Program: $99/yr if chosen.

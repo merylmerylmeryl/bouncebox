@@ -14,6 +14,9 @@
 //     against the known list (required).
 //  8. Whatever is left is the title, kept as typed (required).
 //
+// Aliases fix typos: an artist alias counts as that artist in step 7, and a
+// title alias (per artist) replaces the title from step 8.
+//
 // A name that breaks a required rule is not guessed at: Result.OK is false
 // and Result.Reason says why, so the caller can list it as unuploadable.
 package parser
@@ -49,7 +52,7 @@ func (v Version) String() string { return fmt.Sprintf("%d.%d", v.Major, v.Minor)
 // meaningful when OK is true.
 type Result struct {
 	Artist  string // canonical spelling from the known list
-	Title   string // as typed
+	Title   string // as typed, or the title alias's To
 	Variant string // canonical tag, e.g. "no vox"; "" for the main mix
 	Version Version
 	Date    time.Time // UTC midnight; zero if the name has no date
@@ -57,25 +60,95 @@ type Result struct {
 	Reason  string // why OK is false, e.g. "no known artist, no version"
 }
 
-// Parser holds the known artists and variant tags.
-type Parser struct {
-	artists  map[string]string // lower-case -> canonical
-	variants []string          // canonical spellings
+// Config is what the parser knows. All matching is case-insensitive.
+type Config struct {
+	// Artists are canonical spellings, e.g. "Nova Kite".
+	Artists []string
+	// Variants are tags like "no vox". Nil means DefaultVariants.
+	Variants []string
+	// ArtistAliases maps another spelling (e.g. a typo) to a canonical
+	// artist, which must be in Artists.
+	ArtistAliases map[string]string
+	// TitleAliases rename one artist's title, e.g. a typo to the real name.
+	TitleAliases []TitleAlias
 }
 
-// New returns a Parser. artists are canonical spellings ("Nova Kite");
-// matching is case-insensitive. If variants is nil, DefaultVariants is used.
-func New(artists, variants []string) *Parser {
-	p := &Parser{artists: make(map[string]string, len(artists))}
-	for _, a := range artists {
-		p.artists[strings.ToLower(strings.TrimSpace(a))] = a
-	}
-	if variants == nil {
-		variants = DefaultVariants
-	}
-	p.variants = variants
-	return p
+// TitleAlias renames From to To for one artist. Artist may be a canonical
+// name or an artist alias. The variant is kept: an alias for "PAPR MOON"
+// also fixes "PAPR MOON (no vox)".
+type TitleAlias struct {
+	Artist, From, To string
 }
+
+// Parser holds the known artists, variant tags and aliases.
+type Parser struct {
+	artists  map[string]string // lower-case spelling or alias -> canonical
+	variants []string          // canonical spellings
+	titles   map[string]string // titleKey(canonical artist, from) -> to
+}
+
+// New checks c and returns a Parser.
+func New(c Config) (*Parser, error) {
+	p := &Parser{
+		artists:  make(map[string]string, len(c.Artists)+len(c.ArtistAliases)),
+		variants: c.Variants,
+		titles:   make(map[string]string, len(c.TitleAliases)),
+	}
+	if p.variants == nil {
+		p.variants = DefaultVariants
+	}
+	for _, v := range p.variants {
+		if strings.TrimSpace(v) == "" {
+			return nil, fmt.Errorf("parser: empty variant tag")
+		}
+	}
+
+	canonical := make(map[string]string, len(c.Artists))
+	for _, a := range c.Artists {
+		k := fold(a)
+		if k == "" {
+			return nil, fmt.Errorf("parser: empty artist name")
+		}
+		if prev, ok := canonical[k]; ok {
+			return nil, fmt.Errorf("parser: artist %q listed twice (also %q)", a, prev)
+		}
+		canonical[k] = a
+		p.artists[k] = a
+	}
+	for from, to := range c.ArtistAliases {
+		a, ok := canonical[fold(to)]
+		if !ok {
+			return nil, fmt.Errorf("parser: artist alias %q -> %q: %q is not in the artist list", from, to, to)
+		}
+		k := fold(from)
+		if k == "" {
+			return nil, fmt.Errorf("parser: empty artist alias for %q", to)
+		}
+		if prev, ok := p.artists[k]; ok && prev != a {
+			return nil, fmt.Errorf("parser: artist alias %q -> %q clashes with artist %q", from, to, prev)
+		}
+		p.artists[k] = a
+	}
+	for _, t := range c.TitleAliases {
+		a, ok := p.artists[fold(t.Artist)]
+		if !ok {
+			return nil, fmt.Errorf("parser: title alias %q -> %q: unknown artist %q", t.From, t.To, t.Artist)
+		}
+		if fold(t.From) == "" || strings.TrimSpace(t.To) == "" {
+			return nil, fmt.Errorf("parser: title alias for %q has an empty title", t.Artist)
+		}
+		k := titleKey(a, t.From)
+		if prev, ok := p.titles[k]; ok && prev != t.To {
+			return nil, fmt.Errorf("parser: title %q for %q aliased twice (%q and %q)", t.From, a, prev, t.To)
+		}
+		p.titles[k] = strings.TrimSpace(t.To)
+	}
+	return p, nil
+}
+
+func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+func titleKey(artist, title string) string { return fold(artist) + "\x00" + fold(title) }
 
 var (
 	extRe     = regexp.MustCompile(`\.[A-Za-z0-9]{1,5}$`)
@@ -143,9 +216,12 @@ func (p *Parser) Parse(filename string) Result {
 		problems = append(problems, "more than one variant")
 	}
 	if len(rest) > 0 {
-		if a, ok := p.artists[strings.ToLower(rest[0])]; ok {
+		if a, ok := p.artists[fold(rest[0])]; ok {
 			r.Artist = a
 			r.Title = strings.Join(rest[1:], " - ")
+			if to, ok := p.titles[titleKey(a, r.Title)]; ok {
+				r.Title = to
+			}
 		}
 	}
 	if r.Artist == "" {
