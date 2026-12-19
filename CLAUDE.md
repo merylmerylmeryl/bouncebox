@@ -7,7 +7,7 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 ## Status
 - **Night 1 (watch + detect): done.** Verified against real offline, re-bounce,
   and real-time bounces, with "Add to Project Audio Files" on
-  (`docs/logic-observations.md`). Still to do by hand: push to GitHub and the phone smoke test.
+  (`docs/logic-observations.md`). Phone smoke test passed (ntfy Click opens Safari, and playback continues when locked).
   WAV+MP3 together waits for twin grouping (night 2). Non-ASCII names are unit-tested only (low priority).
 - Next: night 2 (afconvert to .m4a, WAV/MP3 twin grouping), night 3 (S3),
   night 4 (ntfy), nights 5–6 (SQLite state, launchd, hardening).

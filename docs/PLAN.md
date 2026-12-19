@@ -90,8 +90,16 @@ Logic Pro ──bounce──> ~/Music/Logic/Bounces/
 
 ## Still unverified
 - ~~Exactly how Logic writes bounces~~: answered, see `docs/logic-observations.md`.
-- Whether ntfy's Click opens the link on iOS, and whether Safari keeps playing when locked (night 1, step 6 answers both).
+- ~~Whether ntfy's Click opens the link on iOS, and whether Safari keeps playing when locked~~: yes to both (Dec 18 smoke test; see below).
 - Whether the launchd-run daemon can read `~/Music/Logic/Bounces` without a privacy prompt.
+
+## Phone smoke test result (Dec 18)
+ntfy push with `Click:` pointing at a 2:39 bounce converted with the exact
+night-2 afconvert command (AAC, 48 kHz, 256 kbps, 5.0 MB from a 42 MB WAV),
+served from the Mac over the LAN. Tapping the notification opened Safari and
+the song played. It kept playing with the screen locked. The server supported
+byte-range requests, which iOS Safari needs for media, so S3 (which also supports
+them) should behave the same.
 
 ## Cost
 About 8 MB per 4-minute song at 256 kbps. S3: cents a month. ntfy.sh: free.
