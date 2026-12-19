@@ -13,13 +13,14 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - **Night 3 (convert + twins): done.** A real 42 MB WAV converts to a 5.0 MB m4a in about 1s, and
   `ready:` prints about 19s after the file lands (5s stable, 10s twin window, poll slack).
   Twin grouping is unit-tested only: how Logic writes WAV+MP3 together hasn't been traced yet.
-- **Night 4 (S3 + catalog): code done, AWS not set up yet.** Tested against an in-memory store and a
-  fake S3 HTTP server (the real SDK client). Ran end to end without a bucket. The bucket and IAM users are
-  still to be created (`docs/aws-setup.md`), and the first upload to the real bucket is untested.
+- **Night 4 (S3 + catalog): done.** AWS was set up with `scripts/aws-setup.sh`. First real upload (Dec 19):
+  a real bounce uploaded as `songs/<random>.m4a`, with `audio/mp4`, SSE on and no Content-Disposition. The S3
+  catalog matched the local one byte for byte, `Cache-Control: no-cache` was set, an unsigned request got 403,
+  and the downloaded file played back with the right duration. The daemon hasn't run on the real bounce folder yet.
 - Known gap (night 6): any failure after a bounce is ready (convert, upload, publish) is logged and the
   bounce isn't retried, because it's already marked seen. A failed catalog publish does catch up on the next
   change or restart. A crash between the song upload and the catalog save leaves an orphan object.
-- Next: AWS setup + first real upload, night 5 (ntfy), nights 6–7 (SQLite state, launchd, hardening).
+- Next: night 5 (ntfy), nights 6–7 (SQLite state, launchd, hardening).
 
 ## Layout
 - `main.go`: flags, config, first-run baseline, signal handling, wiring. Prints `ready: <bounce> -> <S3 key>` to
