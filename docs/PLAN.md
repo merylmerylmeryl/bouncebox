@@ -209,7 +209,7 @@ Downloads start on their own, with these guards:
 - **✅ P1: play one file.** _(Dec 20: runs on the phone; plays when locked; lock-screen ±5 works.)_ Xcode project; play a bundled m4a; play/pause, scrubber, −5/+5; background audio; lock-screen controls. Proves the hardest iOS parts first.
 - **✅ P2: the v1 screen.** _(Dec 20: matches the mockup in the simulator; installed on the phone, checks there still to do.)_ Build the mockup's playlist + docked player in SwiftUI with the colors above, from a hard-coded sample catalog, including drag to reorder.
 - **✅ P3: sync + safe downloads.** _(Dec 20: works in the simulator against a fake S3; the phone is connected to the real bucket, checks there still to do.)_ Settings for the read-only keys (Keychain); fetch catalog.json; automatic downloads with every guard above; local index.
-- **✅ P4: version replacement.** _(Dec 21: unit-tested; still to confirm on the phone with a real bounce.)_ New version replaces old in place, NEW badge, old file deleted from the phone after the new one is verified; tests for the no-vox rule and the "catalog dropped half the tracks" guard. **v1 done.**
+- **✅ P4: version replacement.** _(Dec 21: confirmed on the phone with a real bounce.)_ New version replaces old in place, NEW badge, old file deleted from the phone after the new one is verified; tests for the no-vox rule and the "catalog dropped half the tracks" guard. **v1 done.**
 - **Later:** multiple playlists, smart playlists, library screen, mascot art.
 
 **Later:** Go Lambda token endpoint to replace phone AWS keys; real push via APNs to replace ntfy; AI fallback for odd filenames.
@@ -224,7 +224,7 @@ Downloads start on their own, with these guards:
 - [ ] Parser: all 13 real filenames produce the expected artist / title / variant / version / date
 - [ ] WAV + MP3 bounced together → one upload
 - [ ] Filename with spaces and non-ASCII characters (detection unit-tested; parsing night 2)
-- [ ] New version replaces old in the playlist on the phone, same position, marked NEW, and the old file is deleted _(P4, Dec 21: unit-tested; to confirm on the phone)_
+- [x] New version replaces old in the playlist on the phone, same position, marked NEW, and the old file is deleted _(P4, Dec 21: replacing and deleting confirmed on the phone; position and NEW unit-tested)_
 - [x] −5 / +5 buttons skip exactly 5 seconds, also from the lock screen _(P1, Dec 20: unit-tested; works on the phone's lock screen)_
 - [x] "Synced · N new" count matches what arrived since the last open _(P3, Dec 20: unit-tested)_
 - [ ] Drag to reorder; order survives an app restart and a sync _(Dec 20: UI-tested in the simulator)_

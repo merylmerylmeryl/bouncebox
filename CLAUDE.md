@@ -44,11 +44,10 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - **iPhone player P3 (sync + safe downloads): done in the simulator against a fake S3 (Dec 20).** 62 unit and 4 UI tests pass, and so do
   the README's 6 checks on a Release build. The owner connected the phone to the real bucket with the read-only key (Dec 20). To check on
   the phone: offline playback.
-- **iPhone player P4 (delete replaced files): done in the simulator (Dec 21), and that build is on the phone.** The hourly check for new songs
-  was added after it and isn't on the phone yet. 74 unit and 4 UI tests pass, and so do the README's 6 checks on a Release build. A real new
-  bounce reached the phone. To check on the phone: a new version of a song already there replacing the old one in place, marked NEW, with
-  the old file gone. Files replaced before P4 weren't recorded, so they stay on the phone. Next: the Mac follow-up in the plan (delete old
-  versions from S3).
+- **iPhone player P4 (delete replaced files): done, confirmed on the phone (Dec 21).** A real new version replaced the old one, and the
+  old file was gone from the player and the Files app. 74 unit and 4 UI tests pass, and so do the README's 6 checks on a Release build.
+  The hourly check for new songs is unit-tested only. Files replaced before P4 weren't recorded, so they stay on the phone.
+  Next: the Mac follow-up in the plan (delete old versions from S3).
 
 ## iPhone player (`ios/BounceboxPlayer/`)
 - XcodeGen: `project.yml` is the source of truth; the `.xcodeproj` and `Generated/Info.plist` are gitignored.
