@@ -45,7 +45,7 @@ type S3 struct {
 type Ntfy struct {
 	Server     string        `yaml:"server"`      // default https://ntfy.sh
 	Topic      string        `yaml:"topic"`       // secret: anyone who knows it can subscribe
-	HideNames  bool          `yaml:"hide_names"`  // true: "New bounce HH:MM" instead of the song name
+	HideNames  bool          `yaml:"hide_names"`  // true: the time (HH:MM) instead of the song name
 	LinkExpiry time.Duration `yaml:"link_expiry"` // how long the play link works; default 15m, max 7 days
 }
 

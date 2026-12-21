@@ -175,7 +175,7 @@ A SwiftUI app with one screen, "Latest bounces". It reads `catalog.json` from yo
 | `artist_aliases`, `title_aliases` | Typo → canonical spelling. |
 | `s3.bucket`, `s3.region`, `s3.profile` | Without a bucket, bounces are parsed and converted but not uploaded. |
 | `ntfy.topic`, `ntfy.server` | Without a topic, there are no notifications. The server defaults to `https://ntfy.sh`. |
-| `ntfy.hide_names` | `true` sends a generic `New bounce 22:41` instead of the song name. |
+| `ntfy.hide_names` | `true` says `ready at 22:41` instead of the song name. |
 | `ntfy.link_expiry` | How long the tap-to-play link works. Default `15m`, max `168h`. |
 
 Unknown keys are an error, so a typo can't be silently ignored.

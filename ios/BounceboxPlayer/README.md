@@ -58,8 +58,8 @@ to iCloud, never restored to another device. Don't use the Mac's key: that one c
 | `Sources/TrackRow.swift`, `PlayerCard.swift`, `ScrubBar.swift` | its parts |
 | `Sources/SettingsScreen.swift` | bucket and key, cellular switch, storage used, skipped songs |
 | `Sources/Theme.swift` | colors |
-| `Resources/Assets.xcassets` | background, cat, icons, launch color |
-| `Art/` | SVG sources of the background and the cat; `render.sh` bakes them to PNG |
+| `Resources/Assets.xcassets` | app icon, background, cat, button icons, launch color |
+| `Art/` | SVG sources of the background, the cat and the app icon's backdrop; `render.sh` bakes them to PNG |
 | `Tests/` | Swift Testing unit tests |
 | `UITests/` | drives the app in the simulator: connecting, buttons, scrubber, drag to reorder |
 

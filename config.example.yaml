@@ -36,5 +36,5 @@ s3:
 ntfy:
   topic: bouncebox-xxxxxxxxxxxxxxxx
   # server: https://ntfy.sh
-  # hide_names: true      # "New bounce 22:41" instead of the song name
+  # hide_names: true      # "ready at 22:41" instead of the song name
   # link_expiry: 15m      # how long the tap-to-play link works (max 168h)

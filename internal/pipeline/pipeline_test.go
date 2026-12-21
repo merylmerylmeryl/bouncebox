@@ -627,16 +627,16 @@ func TestNotifiesWithSongName(t *testing.T) {
 		t.Fatalf("sent %d notifications, delivered %v", len(n.sent), got)
 	}
 	m := n.sent[0]
-	if m.Title != "u never call ;( (no vox) · v1.6" {
+	if m.Title != "fresh bounce!! 🍜" {
 		t.Errorf("title = %q", m.Title)
 	}
-	if m.Body != "Nova Kite · Tap to play. The link works for 15 min." {
+	if m.Body != "u never call ;( (no vox) v1.6 is ready, come listen\nNova Kite · link works for 15 min" {
 		t.Errorf("body = %q", m.Body)
 	}
 	if m.Click != "mem://"+got[0]+"?expires=15m0s" {
 		t.Errorf("click = %q", m.Click)
 	}
-	if !strings.Contains(h.logs.String(), "notified: u never call ;(") {
+	if !strings.Contains(h.logs.String(), "notified: u never call ;( (no vox) v1.6") {
 		t.Errorf("logs = %s", h.logs.String())
 	}
 }
@@ -651,7 +651,7 @@ func TestHideNamesKeepsSongOutOfNotification(t *testing.T) {
 		t.Fatalf("sent %d notifications", len(n.sent))
 	}
 	m := n.sent[0]
-	if m.Title != "New bounce 22:41" || m.Body != "Tap to play. The link works for 15 min." {
+	if m.Title != "fresh bounce!! 🍜" || m.Body != "ready at 22:41, come listen\nlink works for 15 min" {
 		t.Errorf("message = %+v", m)
 	}
 	all := strings.ToLower(m.Title + m.Body + m.Click)
@@ -920,7 +920,7 @@ func TestNoNotificationForAReplacedVersion(t *testing.T) {
 	h.work()
 	h.now = h.now.Add(time.Hour)
 	h.work()
-	if len(n.sent) != 1 || !strings.HasSuffix(n.sent[0].Title, "v1.5") {
+	if len(n.sent) != 1 || !strings.HasPrefix(n.sent[0].Body, "PAPER MOON v1.5 ") {
 		t.Errorf("sent = %+v, want only v1.5", n.sent)
 	}
 	if j := h.job(k); j.Status != state.Done {

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<!-- Only the backdrop: render.sh puts ramen-cat.svg on top. -->
+<defs>
+<linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2B1A78"/><stop offset=".55" stop-color="#1A1048"/><stop offset="1" stop-color="#0E0B24"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#7A45FF" stop-opacity=".55"/><stop offset="1" stop-color="#7A45FF" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#night)"/>
+<circle cx="500" cy="500" r="520" fill="url(#glow)"/>
+</svg>

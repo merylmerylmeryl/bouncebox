@@ -18,8 +18,8 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   catalog matched the local one byte for byte, `Cache-Control: no-cache` was set, an unsigned request got 403,
   and the downloaded file played back with the right duration.
 - **Night 5 (ntfy): done.** The real push was verified Dec 19 with `-test-notify`: it arrived on the phone, and
-  tapping it played the song straight from S3. Each upload sends `<title> (<variant>) · v<version>` /
-  `<artist> · Tap to play…`, and the tap opens a 15-minute presigned S3 link (a tampered signature gets 403).
+  tapping it played the song straight from S3. Each upload sends `fresh bounce!! 🍜` /
+  `<title> (<variant>) v<version> is ready, come listen` + artist and link life (reworded Dec 21), and the tap opens a 15-minute presigned S3 link (a tampered signature gets 403).
   `bouncebox://sync` is unused until the app exists.
 - **Night 6 (SQLite state + retry queue): done.** `state.db` replaced `seen.json`. A bounce is queued in the
   same transaction that marks it seen, and each step is saved as it finishes. A failure is retried with backoff
@@ -73,7 +73,8 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - `Resources/test.m4a` (the owner's song) and `Config/Local.xcconfig` (Team ID, bundle ID) are gitignored.
 - `PlaylistModel` owns the order (`PlayOrder`, pure and tested) and tells `PlayerModel` which song to load.
   `PlayOrder.merge` holds the plan's rule: brand-new tracks go on top, known ones keep their places.
-- The background and cat PNGs are baked from `Art/*.svg` by `Art/render.sh`; edit the SVG, not the PNG.
+- The background, cat and app icon PNGs are baked from `Art/*.svg` by `Art/render.sh`; edit the SVG, not the PNG.
+  The icon is `ramen-cat.svg` scaled up on `app-icon.svg`, so there is only one drawing of the cat.
 - Sample songs use the fake names, never the ones in `ios/design/`.
 - While a seek is under way, `PlayerModel` ignores AVPlayer's position reports (they're still the old position and made
   the scrubber jump). Read `position`, not `player.currentTime()`. `PlayerSeekTests` guards this.
@@ -145,7 +146,7 @@ and in `~/Library/Application Support/bouncebox/`: `-config config.yaml` (requir
 - **Secrets never go in the repo**: AWS creds live in a named profile in `~/.aws/credentials`, and the
   ntfy topic name is effectively a password.
 - **Song names reach ntfy.sh only by choice.** The owner chose to show them (Dec 19). `ntfy.hide_names: true`
-  switches to a generic `New bounce HH:MM`, and a test checks that nothing names the song in that mode.
+  says `ready at HH:MM` instead, and a test checks that nothing names the song in that mode.
   S3 keys are always random IDs, because the key is in the presigned URL.
 - **Play links are short-lived:** `ntfy.link_expiry`, default 15m (S3 allows at most 7 days).
 - **The repo is public: no personal details.** Before committing logs, traces or

@@ -48,7 +48,7 @@ type Pipeline struct {
 
 	Notifier   Notifier       // nil: no notification
 	LinkExpiry time.Duration  // how long the tap-to-play link works
-	HideNames  bool           // generic "New bounce HH:MM" instead of the song name
+	HideNames  bool           // the time (HH:MM) instead of the song name
 	Loc        *time.Location // for the time in generic titles; nil means local
 
 	// Swapped out in tests.
@@ -415,6 +415,15 @@ type Bounce struct {
 	Artist, Title, Variant, Version string
 }
 
+// name is the song as the notification shows it: "PAPER MOON (no vox) v1.2".
+func (b Bounce) name() string {
+	s := b.Title
+	if b.Variant != "" {
+		s += " (" + b.Variant + ")"
+	}
+	return s + " v" + b.Version
+}
+
 // Notify sends the phone a tap-to-play link for key. It does nothing
 // without a Notifier.
 func (p *Pipeline) Notify(ctx context.Context, b Bounce, key string) error {
@@ -433,28 +442,20 @@ func (p *Pipeline) Notify(ctx context.Context, b Bounce, key string) error {
 	if err := p.Notifier.Send(ctx, m); err != nil {
 		return err
 	}
-	p.Log.Printf("notified: %s", m.Title)
+	p.Log.Printf("notified: %s", b.name())
 	return nil
 }
 
 // Message builds the notification. With hideNames, nothing in it names the
 // song: only the time and the link (whose S3 key is random).
 func Message(b Bounce, link string, expiry time.Duration, at time.Time, hideNames bool) notify.Message {
-	m := notify.Message{
-		Click: link,
-		Tags:  []string{"musical_note"},
-		Body:  "Tap to play. The link works for " + humanDuration(expiry) + ".",
-	}
+	m := notify.Message{Title: "fresh bounce!! 🍜", Click: link}
+	works := "link works for " + humanDuration(expiry)
 	if hideNames {
-		m.Title = "New bounce " + at.Format("15:04")
+		m.Body = "ready at " + at.Format("15:04") + ", come listen\n" + works
 		return m
 	}
-	m.Title = b.Title
-	if b.Variant != "" {
-		m.Title += " (" + b.Variant + ")"
-	}
-	m.Title += " · v" + b.Version
-	m.Body = b.Artist + " · " + m.Body
+	m.Body = b.name() + " is ready, come listen\n" + b.Artist + " · " + works
 	return m
 }
 
