@@ -22,10 +22,14 @@ struct S3Client {
 
     func close() { session.finishTasksAndInvalidate() }
 
-    func catalog() async throws -> Data {
-        let (data, response) = try await session.data(for: request("catalog.json"))
+    /// The Mac's list and its ETag, which names this exact content. Given the ETag of a list
+    /// we already have, returns nil if it's still the same; S3 then doesn't send it again.
+    func catalog(unlessStill known: String? = nil) async throws -> (data: Data, etag: String?)? {
+        let (data, response) = try await session.data(for: request("catalog.json", unlessStill: known))
+        let http = response as? HTTPURLResponse
+        if known != nil, http?.statusCode == 304 { return nil }
         try check(response) { data }
-        return data
+        return (data, http?.value(forHTTPHeaderField: "ETag"))
     }
 
     /// Downloads to a temporary file, which the caller moves or deletes.
@@ -40,9 +44,10 @@ struct S3Client {
         return (file, (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"))
     }
 
-    private func request(_ path: String) throws -> URLRequest {
+    private func request(_ path: String, unlessStill etag: String? = nil) throws -> URLRequest {
         guard let url = URL(string: "https://\(settings.host)/\(path)") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
+        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         S3Signer.sign(
             &request, accessKeyID: settings.accessKeyID, secret: settings.secret,
             region: settings.region, date: .now

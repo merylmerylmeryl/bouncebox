@@ -47,6 +47,8 @@ final class SyncModel {
     @ObservationIgnored private var leftAt: Date?
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var runAgain = false
+    /// The ETag of the last list that was worked through to the end, so `check` can tell if it's new.
+    @ObservationIgnored private var doneETag: String?
 
     private static let cellularKey = "allowCellular"
     /// Coming back sooner than this is still the same visit, so NEW badges stay.
@@ -94,12 +96,30 @@ final class SyncModel {
             runAgain = true
             return await running.value
         }
+        await run(quietly: false)
+    }
+
+    /// Checks for new songs until cancelled, for while the app is on screen.
+    func checkWhileOpen(every interval: Duration = .seconds(60 * 60)) async {
+        while (try? await Task.sleep(for: interval)) != nil { await check() }
+    }
+
+    /// A light sync: does nothing, and shows nothing, unless the Mac's list has changed. So skipped
+    /// songs aren't downloaded over and over; they wait for a real sync or a new list.
+    func check() async {
+        guard running == nil, connection != nil else { return }
+        await run(quietly: true)
+    }
+
+    private func run(quietly: Bool) async {
+        runAgain = false // here, not in the task: `sync` can ask for another before the task starts
         // Its own task: pull-to-refresh cancels its caller's when the list redraws.
         let task = Task {
-            repeat {
+            await syncOnce(quietly: quietly)
+            while runAgain, !Task.isCancelled {
                 runAgain = false
-                await syncOnce()
-            } while runAgain && !Task.isCancelled
+                await syncOnce(quietly: false) // only `sync` asks for another
+            }
             running = nil
         }
         running = task
@@ -130,7 +150,7 @@ final class SyncModel {
 
     // MARK: -
 
-    private func syncOnce() async {
+    private func syncOnce(quietly: Bool) async {
         let settings = store.load()
         connection = settings.map { ($0.bucket, $0.region, $0.accessKeyID) }
         guard let settings else {
@@ -139,14 +159,18 @@ final class SyncModel {
             return
         }
 
-        status = .checking
+        if !quietly { status = .checking }
         let client = S3Client(settings: settings, allowCellular: allowCellular, protocols: protocols)
         defer { client.close() }
         // Filling an empty phone isn't news.
         let isFirstFill = library.songs.isEmpty
         do {
-            let catalog = try Catalog.decode(try await client.catalog())
-            let plan = try library.accept(catalog)
+            guard let (data, etag) = try await client.catalog(unlessStill: quietly ? doneETag : nil) else {
+                if status != .synced { status = .synced } // back online, and nothing new
+                return
+            }
+            doneETag = nil
+            let plan = try library.accept(try Catalog.decode(data))
             showLibrary()
             problems = plan.skipped
             for (i, track) in plan.downloads.enumerated() {
@@ -163,6 +187,7 @@ final class SyncModel {
                 if !isFirstFill { newVersionIDs.insert(track.versions[0].id) }
                 showLibrary()
             }
+            doneETag = etag
             status = .synced
         } catch {
             // Cancelled means a restart is coming, which sets its own status.
@@ -183,12 +208,14 @@ final class SyncModel {
     }
 
     private func showLibrary() {
-        storageUsed = library.storageUsed
         playlist.update(
             tracks: library.songs.map(\.track),
             newVersionIDs: newVersionIDs,
             notOnMac: Set(library.songs.filter { !$0.onMac }.map(\.track.id))
         )
+        // After the playlist has moved on to the new versions, where it can.
+        library.deleteReplaced(except: playlist.current)
+        storageUsed = library.storageUsed
     }
 
     static func status(for error: Error) -> Status {

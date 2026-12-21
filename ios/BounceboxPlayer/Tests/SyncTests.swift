@@ -46,7 +46,7 @@ struct SyncTests {
         return Phone(library: library, playlist: playlist, sync: sync)
     }
 
-    private struct Bounce {
+    fileprivate struct Bounce {
         var title: String
         var variant: String?
         var version = "1.0"
@@ -74,7 +74,9 @@ struct SyncTests {
              ] as [String: Any]]]
         }
         var all = ["catalog.json": FakeS3.Object(
-            body: try JSONSerialization.data(withJSONObject: ["tracks": tracks]), contentType: "application/json"
+            // Sorted, so the same bounces give the same bytes, and so the same ETag.
+            body: try JSONSerialization.data(withJSONObject: ["tracks": tracks], options: .sortedKeys),
+            contentType: "application/json"
         )]
         for bounce in bounces { all[bounce.objectKey] = .init(body: song, contentType: "audio/mp4") }
         FakeS3.serve(all.merging(objects) { $1 }, at: settings.host)
@@ -134,6 +136,7 @@ struct SyncTests {
         try upload([Bounce(title: "a", hour: 1), Bounce(title: "a", variant: "no vox", version: "2.0", hour: 2)])
         await phone.sync.sync()
         #expect(phone.titles == ["a (no vox) v2.0", "a v1.0"])
+        #expect(try songFiles() == [Bounce(title: "a"), Bounce(title: "a", variant: "no vox", version: "2.0")].files)
     }
 
     @Test func newBadgesLastForTheVisit() async throws {
@@ -151,6 +154,192 @@ struct SyncTests {
         phone.sync.closed(at: now + 60)
         phone.sync.opened(at: now + 3600)
         #expect(phone.playlist.newCount == 0)
+    }
+
+    // MARK: Checking while the app is open
+
+    @Test func aCheckBringsInANewSong() async throws {
+        try upload([Bounce(title: "a")])
+        let phone = launch()
+        await phone.sync.sync()
+        try upload([Bounce(title: "a"), Bounce(title: "b", hour: 1)])
+        await phone.sync.check()
+        #expect(phone.titles == ["b v1.0", "a v1.0"])
+        #expect(phone.playlist.newCount == 1)
+        #expect(phone.sync.status == .synced)
+    }
+
+    @Test func anUnchangedListIsntSentAgain() async throws {
+        try upload([Bounce(title: "a")])
+        let phone = launch()
+        await phone.sync.sync()
+        for _ in 0..<3 { await phone.sync.check() }
+        #expect(FakeS3.unchangedCount(at: settings.host) == 3)
+        #expect(songRequests.count == 1)
+        #expect(phone.sync.status == .synced)
+        await phone.sync.sync() // a real sync always reads it
+        #expect(FakeS3.unchangedCount(at: settings.host) == 3)
+    }
+
+    /// Otherwise a bad file would be downloaded at every check.
+    @Test func aCheckDoesntRetryASkippedSong() async throws {
+        let bad = Bounce(title: "bad")
+        try upload([bad], replacing: [bad.objectKey: .init(body: Data("oops".utf8), contentType: "audio/mp4")])
+        let phone = launch()
+        await phone.sync.sync()
+        await phone.sync.check()
+        #expect(songRequests.count == 1)
+        #expect(phone.sync.problems.count == 1)
+        await phone.sync.sync()
+        #expect(songRequests.count == 2)
+    }
+
+    @Test func aCheckPicksUpAfterALostConnection() async throws {
+        let (a, b) = (Bounce(title: "a", hour: 1), Bounce(title: "b", hour: 2))
+        try upload([a, b], replacing: [b.objectKey: .init(error: .networkConnectionLost)])
+        let phone = launch()
+        await phone.sync.sync()
+        #expect(phone.sync.status == .offline)
+        try upload([a, b])
+        await phone.sync.check()
+        #expect(phone.titles == ["b v1.0", "a v1.0"])
+        #expect(phone.sync.status == .synced)
+
+        FakeS3.serve(["catalog.json": .init(error: .notConnectedToInternet)], at: settings.host)
+        await phone.sync.check()
+        #expect(phone.sync.status == .offline)
+        try upload([a, b])
+        await phone.sync.check() // nothing new, but online again
+        #expect(phone.sync.status == .synced)
+        #expect(FakeS3.unchangedCount(at: settings.host) == 1)
+    }
+
+    @Test func aSyncDuringACheckIsStillARealSync() async throws {
+        try upload([Bounce(title: "a")])
+        let phone = launch()
+        await phone.sync.sync()
+        async let check: Void = phone.sync.check()
+        async let sync: Void = phone.sync.sync()
+        _ = await (check, sync)
+        let lists = FakeS3.requests(at: settings.host).count { $0 == "catalog.json" }
+        #expect(lists - FakeS3.unchangedCount(at: settings.host) == 2)
+    }
+
+    @Test func keepsCheckingUntilTheAppIsLeft() async throws {
+        try upload([Bounce(title: "a")])
+        let phone = launch()
+        await phone.sync.sync()
+        let checking = Task { await phone.sync.checkWhileOpen(every: .milliseconds(10)) }
+        try upload([Bounce(title: "a"), Bounce(title: "b", hour: 1)])
+        for _ in 0..<500 where phone.titles.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(phone.titles == ["b v1.0", "a v1.0"])
+        checking.cancel()
+        await checking.value // returns, so it has stopped
+        let count = FakeS3.requests(at: settings.host).count
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(FakeS3.requests(at: settings.host).count == count)
+    }
+
+    // MARK: Deleting replaced versions
+
+    private func songFiles() throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "songs").path))
+    }
+
+    @Test func aReplacedVersionsFileIsDeleted() async throws {
+        let b = Bounce(title: "b", hour: 2)
+        try upload([Bounce(title: "a", hour: 1), b])
+        let phone = launch()
+        await phone.sync.sync()
+        let next = Bounce(title: "a", version: "1.1", hour: 3)
+        try upload([next, b])
+        await phone.sync.sync()
+        #expect(phone.titles == ["b v1.0", "a v1.1"])
+        #expect(try songFiles() == [next, b].files)
+        #expect(phone.sync.storageUsed == 2 * song.count)
+        #expect(launch().titles == phone.titles)
+    }
+
+    @Test func theVersionInThePlayerIsKeptUntilThePlayerMovesOn() async throws {
+        let (old, next) = (Bounce(title: "a"), Bounce(title: "a", version: "1.1", hour: 1))
+        try upload([old])
+        let phone = launch()
+        await phone.sync.sync()
+        phone.playlist.playFromTop()
+        for _ in 0..<500 where phone.playlist.player.elapsed == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        phone.playlist.player.pause()
+        try #require(phone.playlist.player.elapsed > 0, "playback didn't start")
+
+        try upload([next])
+        await phone.sync.sync()
+        #expect(phone.titles == ["a v1.1"])
+        #expect(phone.playlist.current?.newest?.version == "1.0")
+        #expect(try songFiles() == [old, next].files)
+        #expect(try sharedNames() == ["Nova Kite - a v1.1.m4a"])
+
+        phone.playlist.playFromTop()
+        phone.playlist.player.pause()
+        await phone.sync.sync()
+        #expect(phone.playlist.current?.newest?.version == "1.1")
+        #expect(try songFiles() == [next].files)
+    }
+
+    /// The app was closed while the old version was still in the player.
+    @Test func aFileLeftBehindIsDeletedAtTheNextLaunch() async throws {
+        let (old, next) = (Bounce(title: "a"), Bounce(title: "a", version: "1.1", hour: 1))
+        try upload([old])
+        let phone = launch()
+        await phone.sync.sync()
+        phone.playlist.playFromTop()
+        try upload([next])
+        await phone.sync.sync()
+        phone.playlist.player.pause()
+        try #require(try songFiles() == [old, next].files)
+
+        #expect(launch().titles == ["a v1.1"])
+        #expect(try songFiles() == [next].files)
+        #expect(try sharedNames() == ["Nova Kite - a v1.1.m4a"])
+    }
+
+    @Test func goingBackToAnEarlierVersionKeepsItsFile() async throws {
+        let (first, second) = (Bounce(title: "a"), Bounce(title: "a", version: "1.1", hour: 1))
+        try upload([first])
+        let phone = launch()
+        await phone.sync.sync()
+        phone.playlist.playFromTop() // so 1.0's file is still waiting to be deleted
+        try upload([second])
+        await phone.sync.sync()
+        try upload([first])
+        await phone.sync.sync()
+        phone.playlist.player.pause()
+        #expect(phone.titles == ["a v1.0"])
+        #expect(try songFiles() == [first].files)
+        #expect(launch().titles == ["a v1.0"])
+        #expect(try songFiles() == [first].files)
+    }
+
+    @Test func aDamagedListDeletesNothing() async throws {
+        let all = [Bounce(title: "a", hour: 1), Bounce(title: "b", hour: 2)]
+        try upload(all)
+        await launch().sync.sync()
+        try Data("{\"songs\": [".utf8).write(to: folder.appending(path: "library.json"))
+        try upload([all[1]])
+        let phone = launch()
+        #expect(try songFiles() == all.files)
+        await phone.sync.sync()
+        #expect(phone.titles == ["b v1.0"])
+        #expect(launch().titles == ["b v1.0"])
+        #expect(try songFiles() == all.files)
+    }
+
+    @Test func readsAListFromBeforeReplacedFilesWereDeleted() async throws {
+        try upload([Bounce(title: "a")])
+        await launch().sync.sync()
+        let index = folder.appending(path: "library.json")
+        var list = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: index)) as? [String: Any])
+        #expect(list.removeValue(forKey: "replaced") != nil)
+        try JSONSerialization.data(withJSONObject: list).write(to: index)
+        #expect(launch().titles == ["a v1.0"])
     }
 
     // MARK: The Files app
@@ -243,6 +432,7 @@ struct SyncTests {
         await phone.sync.sync()
         #expect(phone.titles == ["a v1.0"])
         #expect(phone.library.url(for: phone.playlist.tracks[0]) != nil)
+        #expect(try songFiles() == [Bounce(title: "a")].files)
     }
 
     @Test func neverAsksForAnUnexpectedKey() async throws {
@@ -305,6 +495,7 @@ struct SyncTests {
             ))
             #expect(phone.titles == ["c v1.0", "b v1.0", "a v1.0"])
             #expect(phone.playlist.tracks.allSatisfy(phone.playlist.isOnMac))
+            #expect(try songFiles() == all.files)
         }
     }
 
@@ -360,4 +551,9 @@ struct SyncTests {
     @Test func cellularIsOffByDefault() {
         #expect(!launch().sync.allowCellular)
     }
+}
+
+private extension [SyncTests.Bounce] {
+    /// What their files are called on the phone.
+    var files: Set<String> { Set(map { String($0.objectKey.dropFirst("songs/".count)) }) }
 }

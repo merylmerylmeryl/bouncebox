@@ -4,7 +4,8 @@ import os
 /// The songs on this phone: audio files plus library.json, which lists them. A song is only in
 /// the list once its file has been checked and moved into place.
 ///
-/// Nothing here deletes a song. Files of replaced versions stay until P4 cleans them up.
+/// The only songs ever deleted are versions that `install` replaced with a newer one. Those are
+/// written down in library.json, so a damaged or empty list can't get a file deleted.
 @MainActor
 final class Library {
     struct Song: Codable, Equatable {
@@ -14,9 +15,15 @@ final class Library {
         var onMac = true
     }
 
-    private struct Index: Codable { var songs: [Song] }
+    private struct Index: Codable {
+        var songs: [Song]
+        /// Optional because a library.json from before replaced files were deleted doesn't have it.
+        var replaced: [String]?
+    }
 
     private(set) var songs: [Song] = []
+    /// Keys of replaced versions whose files are still to be deleted. See `deleteReplaced`.
+    private var replaced: [String] = []
 
     private let folder: URL
     /// The folder the Files app shows, or nil for none. See `updateShared`.
@@ -39,7 +46,9 @@ final class Library {
         guard let data = try? Data(contentsOf: index) else { return }
         defer { updateShared() }
         do {
-            songs = try Catalog.decoder().decode(Index.self, from: data).songs.filter { url(for: $0.track) != nil }
+            let saved = try Catalog.decoder().decode(Index.self, from: data)
+            songs = saved.songs.filter { url(for: $0.track) != nil }
+            replaced = saved.replaced ?? []
         } catch {
             Self.log.error("library.json is unreadable, starting over: \(error)")
         }
@@ -48,6 +57,10 @@ final class Library {
     /// The track's audio file, or nil if it isn't on the phone.
     func url(for track: Track) -> URL? {
         guard let key = track.newest.flatMap({ SongKey($0.key) }) else { return nil }
+        return url(for: key)
+    }
+
+    private func url(for key: SongKey) -> URL? {
         let url = files.appending(path: key.fileName)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
@@ -84,7 +97,7 @@ final class Library {
                 updated[i].track = track.keepingOnly(newest)
             }
         }
-        if updated != songs { try save(updated) }
+        if updated != songs { try save(updated, replaced: replaced) }
 
         var plan = Plan()
         let have = Set(songs.compactMap(\.track.newest?.key))
@@ -110,7 +123,8 @@ final class Library {
         return staged
     }
 
-    /// Moves a checked file in and lists it, in place of the track's previous version if there is one.
+    /// Moves a checked file in and lists it, in place of the track's previous version if there is
+    /// one. That version's file is only marked here: it may be playing.
     func install(_ track: Track, from staged: URL) throws {
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         let url = files.appending(path: staged.lastPathComponent)
@@ -119,16 +133,45 @@ final class Library {
         try FileManager.default.moveItem(at: staged, to: url)
 
         var updated = songs
+        var replaced = replaced
         if let i = updated.firstIndex(where: { $0.track.id == track.id }) {
+            if let old = updated[i].track.newest { replaced.append(old.key) }
             updated[i] = Song(track: track)
         } else {
             updated.append(Song(track: track))
         }
-        try save(updated)
+        try save(updated, replaced: replaced)
+    }
+
+    /// Deletes the files of replaced versions, except the one in the player, which waits for a
+    /// later call. One that can't be deleted now is tried again then too.
+    func deleteReplaced(except playing: Track?) {
+        let listed = Set(songs.compactMap(\.track.newest?.key))
+        // The Mac can go back to an earlier version, which puts its file in use again.
+        let unused = replaced.filter { !listed.contains($0) }
+        let deletable = unused.filter { $0 != playing?.newest?.key }
+        guard unused != replaced || !deletable.isEmpty else { return }
+        // Its link goes first: without the file, `updateShared` can't tell the link is ours.
+        guard updateShared() else { return }
+
+        var remaining = unused
+        for key in deletable {
+            do {
+                if let file = SongKey(key).flatMap(url(for:)) { try FileManager.default.removeItem(at: file) }
+                remaining.removeAll { $0 == key }
+            } catch {
+                Self.log.error("couldn't delete replaced \(key): \(error)")
+            }
+        }
+        do {
+            try save(songs, replaced: remaining)
+        } catch {
+            Self.log.error("couldn't save the list after deleting: \(error)") // the next call finds the files gone
+        }
     }
 
     /// Writes the list first, so what's in memory never gets ahead of what's on disk.
-    private func save(_ updated: [Song]) throws {
+    private func save(_ updated: [Song], replaced updatedReplaced: [String]) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // Unreleased music stays out of iCloud backups. It can be downloaded again.
         var folder = folder
@@ -141,8 +184,9 @@ final class Library {
             var container = encoder.singleValueContainer()
             try container.encode(date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
         }
-        try encoder.encode(Index(songs: updated)).write(to: index, options: .atomic)
+        try encoder.encode(Index(songs: updated, replaced: updatedReplaced)).write(to: index, options: .atomic)
         songs = updated
+        replaced = updatedReplaced
         updateShared()
     }
 
@@ -151,8 +195,10 @@ final class Library {
     /// Lists the songs in the Files app under readable names. Each is a hard link, a second name
     /// for the same file, so it takes no space, and renaming or deleting it there leaves the
     /// player's own copy alone: the link is put back here. Files you add yourself are never touched.
-    private func updateShared() {
-        guard let shared else { return }
+    /// False if it couldn't be finished.
+    @discardableResult
+    private func updateShared() -> Bool {
+        guard let shared else { return true }
         let manager = FileManager.default
         do {
             try manager.createDirectory(at: shared, withIntermediateDirectories: true)
@@ -186,8 +232,10 @@ final class Library {
                 values.isExcludedFromBackup = true
                 try link.setResourceValues(values)
             }
+            return true
         } catch {
             Self.log.error("couldn't update the Files folder: \(error)") // the player doesn't need it
+            return false
         }
     }
 

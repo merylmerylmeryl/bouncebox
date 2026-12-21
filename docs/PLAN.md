@@ -176,7 +176,7 @@ Downloads start on their own, with these guards:
 **Under the hood**
 - **Playback:** AVPlayer; audio session `.playback` plus the "Audio" background mode; MPNowPlayingInfoCenter and MPRemoteCommandCenter for lock-screen controls (skip-backward and skip-forward commands with 5-second intervals).
 - **Storage:** files in Application Support, with readable hard links in Documents so they show in the Files app (Dec 20, on request). Local index in one small JSON file, `library.json`, written atomically (P3; simpler than SwiftData or SQLite for a few dozen tracks).
-- **Sync:** on launch, on returning to the app, on pull-to-refresh, and when opened from the notification. iOS background refresh is unreliable, so don't count on it.
+- **Sync:** on launch, on returning to the app, on pull-to-refresh, every hour while the app is on screen (Dec 21; a conditional GET, so an unchanged catalog isn't sent again), and when opened from the notification. iOS background refresh is unreliable, so don't count on it.
 - **Notification tap:** `Click: bouncebox://sync` to open the app. **Unverified:** whether ntfy on iOS opens custom schemes. Fallback: Safari (proven to work).
 - **Distribution (decided Dec 19):** free Apple ID for now; reinstall from Xcode every 7 days. Upgrade to the Apple Developer Program ($99/yr) only if that gets annoying or real push notifications are wanted.
 
@@ -209,7 +209,7 @@ Downloads start on their own, with these guards:
 - **✅ P1: play one file.** _(Dec 20: runs on the phone; plays when locked; lock-screen ±5 works.)_ Xcode project; play a bundled m4a; play/pause, scrubber, −5/+5; background audio; lock-screen controls. Proves the hardest iOS parts first.
 - **✅ P2: the v1 screen.** _(Dec 20: matches the mockup in the simulator; installed on the phone, checks there still to do.)_ Build the mockup's playlist + docked player in SwiftUI with the colors above, from a hard-coded sample catalog, including drag to reorder.
 - **✅ P3: sync + safe downloads.** _(Dec 20: works in the simulator against a fake S3; the phone is connected to the real bucket, checks there still to do.)_ Settings for the read-only keys (Keychain); fetch catalog.json; automatic downloads with every guard above; local index.
-- **P4: version replacement.** New version replaces old in place, NEW badge, old file deleted from the phone after the new one is verified; tests for the no-vox rule and the "catalog dropped half the tracks" guard. **v1 done.**
+- **✅ P4: version replacement.** _(Dec 21: unit-tested; still to confirm on the phone with a real bounce.)_ New version replaces old in place, NEW badge, old file deleted from the phone after the new one is verified; tests for the no-vox rule and the "catalog dropped half the tracks" guard. **v1 done.**
 - **Later:** multiple playlists, smart playlists, library screen, mascot art.
 
 **Later:** Go Lambda token endpoint to replace phone AWS keys; real push via APNs to replace ntfy; AI fallback for odd filenames.
@@ -224,7 +224,7 @@ Downloads start on their own, with these guards:
 - [ ] Parser: all 13 real filenames produce the expected artist / title / variant / version / date
 - [ ] WAV + MP3 bounced together → one upload
 - [ ] Filename with spaces and non-ASCII characters (detection unit-tested; parsing night 2)
-- [ ] New version replaces old in the playlist on the phone, same position, marked NEW
+- [ ] New version replaces old in the playlist on the phone, same position, marked NEW, and the old file is deleted _(P4, Dec 21: unit-tested; to confirm on the phone)_
 - [x] −5 / +5 buttons skip exactly 5 seconds, also from the lock screen _(P1, Dec 20: unit-tested; works on the phone's lock screen)_
 - [x] "Synced · N new" count matches what arrived since the last open _(P3, Dec 20: unit-tested)_
 - [ ] Drag to reorder; order survives an app restart and a sync _(Dec 20: UI-tested in the simulator)_
@@ -232,7 +232,7 @@ Downloads start on their own, with these guards:
 - [x] Catalog that drops most tracks is ignored, with a warning; nothing deleted _(P3, Dec 20: unit-tested)_
 - [ ] Cellular off by default: no downloads until on Wi-Fi
 - [ ] Old version deleted from S3 only after the new upload and catalog both succeed; failed upload leaves the old one in place
-- [ ] No-vox version does not replace the full mix
+- [x] No-vox version does not replace the full mix _(P4, Dec 21: unit-tested)_
 - [ ] Phone offline (airplane mode) → downloaded songs still play
 - [x] Locked phone keeps playing in the player app; lock-screen controls work _(P1, Dec 20)_
 - [ ] Wi-Fi off mid-upload; Mac asleep mid-upload; reboot with a pending item

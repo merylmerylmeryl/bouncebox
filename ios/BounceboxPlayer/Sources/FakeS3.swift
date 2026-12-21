@@ -1,4 +1,5 @@
 #if DEBUG
+import CryptoKit
 import Foundation
 import Synchronization
 
@@ -16,7 +17,7 @@ final class FakeS3: URLProtocol, @unchecked Sendable {
 
     /// By host, so tests that run at the same time can each have a bucket.
     private static let buckets = Mutex<[String: [String: Object]]>([:])
-    private static let requested = Mutex<[String: [String]]>([:])
+    private static let requested = Mutex<[String: [(key: String, status: Int)]]>([:])
 
     static func serve(_ objects: [String: Object], at host: String) {
         buckets.withLock { $0[host] = objects }
@@ -24,7 +25,12 @@ final class FakeS3: URLProtocol, @unchecked Sendable {
 
     /// The keys asked for so far.
     static func requests(at host: String) -> [String] {
-        requested.withLock { $0[host] ?? [] }
+        requested.withLock { ($0[host] ?? []).map(\.key) }
+    }
+
+    /// How often the answer was "you already have this".
+    static func unchangedCount(at host: String) -> Int {
+        requested.withLock { ($0[host] ?? []).count { $0.status == 304 } }
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -35,12 +41,20 @@ final class FakeS3: URLProtocol, @unchecked Sendable {
         let url = request.url!
         let host = url.host()!
         let key = String(url.path().dropFirst())
-        Self.requested.withLock { $0[host, default: []].append(key) }
 
         let isSigned = request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("AWS4-HMAC-SHA256 ") == true
         // The phone's key can't list the bucket, so S3 says "denied" for a missing file too.
         let denied = Object(status: 403, body: Data("<Error><Code>AccessDenied</Code></Error>".utf8))
-        let object = isSigned ? Self.buckets.withLock { $0[host]?[key] } ?? denied : denied
+        var object = isSigned ? Self.buckets.withLock { $0[host]?[key] } ?? denied : denied
+        if object.status == 200, object.error == nil {
+            let etag = "\"\(SHA256.hash(data: object.body).map { String(format: "%02x", $0) }.joined())\""
+            object.headers["ETag"] = etag
+            if request.value(forHTTPHeaderField: "If-None-Match") == etag {
+                object.status = 304
+                object.body = Data()
+            }
+        }
+        Self.requested.withLock { $0[host, default: []].append((key, object.error == nil ? object.status : 0)) }
         if let code = object.error {
             client?.urlProtocol(self, didFailWithError: URLError(code))
             return

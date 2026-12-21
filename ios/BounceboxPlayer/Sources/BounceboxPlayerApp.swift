@@ -27,6 +27,8 @@ struct BounceboxPlayerApp: App {
     var body: some Scene {
         WindowGroup {
             PlaylistScreen(playlist: playlist, sync: sync)
+                // Leaving the app or locking the phone changes `isAway`, which cancels this.
+                .task(id: isAway) { if !isAway { await sync.checkWhileOpen() } }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Not on every .active: Control Center and call banners pass through .inactive.

@@ -1,17 +1,22 @@
 # Bouncebox Player (iPhone)
 
-Step P3 of the player in `docs/PLAN.md`: the v1 screen, "Latest bounces", with real songs. It
+Step P4 of the player in `docs/PLAN.md`, which completes v1: one screen, "Latest bounces", with real songs. It
 fetches the Mac's `catalog.json` from your private S3 bucket and downloads what's new.
 
 ## What it does, and doesn't do
-- **Syncs** at launch, when you come back to the app, and when you pull the list down. The list
+- **Syncs** at launch, when you come back to the app, and when you pull the list down. While the app is on screen
+  it also checks once an hour; S3 only sends the list again if it changed, so that's a few KB.
+  Those checks stop when you leave the app or lock the phone. The list
   opens from what's on the phone; nothing waits for the network.
 - **Checks every download before using it:** the key is exactly `songs/<32 hex>.m4a` or `.mp3`, S3
   says it's the matching audio type, the size matches the catalog to the byte, iOS can play it, and
   the length is within 1 second. A song that fails is left out, listed in Settings, and tried again next time.
-- **Never deletes a song.** A track that's gone from the catalog stays, marked "not on Mac". A catalog
-  that lost more than half your tracks is ignored, with a warning. A new version takes over its track's
-  place in the list once it's checked; the old file stays on the phone until P4 adds the cleanup.
+- **Keeps only the newest version of each track.** A new version takes over its track's place in the list once
+  it's checked, and only then is the old file deleted. If the old one is in the player, its file stays until a
+  sync or launch after the player has moved on.
+- **Deletes nothing else.** A track that's gone from the catalog stays, marked "not on Mac". A catalog
+  that lost more than half your tracks is ignored, with a warning. A "no vox" bounce is its own track, so it
+  never replaces the full mix. Only files written down as replaced are deleted, so a damaged list can't wipe songs.
 - **Wi-Fi only**, unless you turn on "Sync over cellular". iOS enforces it, not our code.
 - NEW marks versions that arrived during this visit. Being away for 10 minutes or more starts a new visit.
 - Play, shuffle, tap a row, drag to reorder, −5 / +5, scrubber, lock-screen controls, and playback

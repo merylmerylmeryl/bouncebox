@@ -43,7 +43,12 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   To check on the phone: the next song starting by itself while locked.
 - **iPhone player P3 (sync + safe downloads): done in the simulator against a fake S3 (Dec 20).** 62 unit and 4 UI tests pass, and so do
   the README's 6 checks on a Release build. The owner connected the phone to the real bucket with the read-only key (Dec 20). To check on
-  the phone: offline playback, and a new bounce replacing the old version in place. Next: P4 (delete replaced files, and confirm version replacement on the phone).
+  the phone: offline playback.
+- **iPhone player P4 (delete replaced files): done in the simulator (Dec 21), and that build is on the phone.** The hourly check for new songs
+  was added after it and isn't on the phone yet. 74 unit and 4 UI tests pass, and so do the README's 6 checks on a Release build. A real new
+  bounce reached the phone. To check on the phone: a new version of a song already there replacing the old one in place, marked NEW, with
+  the old file gone. Files replaced before P4 weren't recorded, so they stay on the phone. Next: the Mac follow-up in the plan (delete old
+  versions from S3).
 
 ## iPhone player (`ios/BounceboxPlayer/`)
 - XcodeGen: `project.yml` is the source of truth; the `.xcodeproj` and `Generated/Info.plist` are gitignored.
@@ -52,10 +57,14 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   "Verify it yourself" checks passing.
 - `SyncModel` runs a sync: `Library.accept(catalog)` plans it, then each song is downloaded, staged in `incoming/`, checked by
   `SongCheck`, and only then installed and listed. Downloads go oldest first, because each arrival goes on top of the list.
-- `Library` never deletes a song or drops a track (P4 will delete replaced files). `library.json` is the local index.
+- While the app is on screen, `checkWhileOpen` runs `check()` every hour (the owner's choice): a sync that shows nothing and stops at a 304 if the
+  catalog's ETag is the last one worked through. It must not retry skipped songs on its own, or a bad file is downloaded at every check.
+- `Library` never drops a track, and deletes only files that `install` recorded in `library.json`'s `replaced` list (saved in the
+  same write that lists the new version). Never sweep `songs/` for unlisted files: after a damaged index, that would wipe songs the
+  Mac no longer has. `deleteReplaced` runs on every `showLibrary` and skips the version in the player.
 - The Files app shows Documents, which holds hard links to the newest versions under readable names (`Library.updateShared`). A link
-  is recognized by its inode, never by name, so the owner's own files there are never touched. P4 must delete both: once a replaced
-  file leaves `songs/`, its link can no longer be recognized, so update the links first.
+  is recognized by its inode, never by name, so the owner's own files there are never touched. Once a replaced
+  file leaves `songs/`, its link can no longer be recognized, so `deleteReplaced` updates the links first and stops if that fails.
 - Nothing is read at `init`: `opened()` loads the library, because iOS can prewarm the app while files are still locked.
 - `PlaylistModel.current` is what's in the player, which can be an older version than the list shows while it plays.
 - Tests and the `-sample` launch argument use `FakeS3` (one bucket per test). It, `Sample.swift` and the sample songs are left out
