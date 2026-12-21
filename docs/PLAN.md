@@ -207,8 +207,8 @@ Downloads start on their own, with these guards:
 
 **iPhone player** (free Apple ID; reinstall every 7 days)
 - **✅ P1: play one file.** _(Dec 20: runs on the phone; plays when locked; lock-screen ±5 works.)_ Xcode project; play a bundled m4a; play/pause, scrubber, −5/+5; background audio; lock-screen controls. Proves the hardest iOS parts first.
-- **✅ P2: the v1 screen.** _(Dec 20: matches the mockup in the simulator; installed on the phone, checks there still to do.)_ Build the mockup's playlist + docked player in SwiftUI with the colors above, from a hard-coded sample catalog, including drag to reorder.
-- **✅ P3: sync + safe downloads.** _(Dec 20: works in the simulator against a fake S3; the phone is connected to the real bucket, checks there still to do.)_ Settings for the read-only keys (Keychain); fetch catalog.json; automatic downloads with every guard above; local index.
+- **✅ P2: the v1 screen.** _(Dec 20: matches the mockup in the simulator. Dec 21: on the phone, the next song starts by itself while locked.)_ Build the mockup's playlist + docked player in SwiftUI with the colors above, from a hard-coded sample catalog, including drag to reorder.
+- **✅ P3: sync + safe downloads.** _(Dec 20: works in the simulator against a fake S3; the phone is connected to the real bucket. Dec 21: offline playback works on the phone.)_ Settings for the read-only keys (Keychain); fetch catalog.json; automatic downloads with every guard above; local index.
 - **✅ P4: version replacement.** _(Dec 21: confirmed on the phone with a real bounce.)_ New version replaces old in place, NEW badge, old file deleted from the phone after the new one is verified; tests for the no-vox rule and the "catalog dropped half the tracks" guard. **v1 done.**
 - **Later:** multiple playlists, smart playlists, library screen, mascot art.
 
@@ -233,7 +233,7 @@ Downloads start on their own, with these guards:
 - [ ] Cellular off by default: no downloads until on Wi-Fi
 - [x] Old version deleted from S3 only after the new upload and catalog both succeed; failed upload leaves the old one in place _(Dec 21: deletion confirmed on the real bucket; the failure cases are unit-tested)_
 - [x] No-vox version does not replace the full mix _(P4, Dec 21: unit-tested)_
-- [ ] Phone offline (airplane mode) → downloaded songs still play
+- [x] Phone offline (airplane mode) → downloaded songs still play _(Dec 21, on the phone)_
 - [x] Locked phone keeps playing in the player app; lock-screen controls work _(P1, Dec 20)_
 - [ ] Wi-Fi off mid-upload; Mac asleep mid-upload; reboot with a pending item
 - [ ] Bounce while daemon is stopped → picked up on start (unit-tested; confirm under launchd)

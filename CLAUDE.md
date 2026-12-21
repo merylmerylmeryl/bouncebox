@@ -38,12 +38,12 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   checks pass on a Release build. Installed on the owner's iPhone with a free Apple ID; the team and bundle ID
   live in the gitignored `Config/Local.xcconfig`. Disk space is tight on this Mac (about 4 GB free): the iOS
   simulator (about 9 GB) and the phone's DeviceSupport folder (12 GB) are both needed, so don't delete them.
-- **iPhone player P2 (the v1 screen): done in the simulator, installed on the phone (Dec 20); phone checks still to do.** Matches the mockup
+- **iPhone player P2 (the v1 screen): done, confirmed on the phone (Dec 21).** Matches the mockup
   (`ios/design/p2-side-by-side.png`, gitignored). The windows have since lost their black frames on purpose.
-  To check on the phone: the next song starting by itself while locked.
-- **iPhone player P3 (sync + safe downloads): done in the simulator against a fake S3 (Dec 20).** 62 unit and 4 UI tests pass, and so do
-  the README's 6 checks on a Release build. The owner connected the phone to the real bucket with the read-only key (Dec 20). To check on
-  the phone: offline playback.
+  The next song starts by itself while locked.
+- **iPhone player P3 (sync + safe downloads): done, confirmed on the phone (Dec 21).** 62 unit and 4 UI tests pass, and so do
+  the README's 6 checks on a Release build. The owner connected the phone to the real bucket with the read-only key (Dec 20).
+  Offline playback works in airplane mode.
 - **iPhone player P4 (delete replaced files): done, confirmed on the phone (Dec 21).** A real new version replaced the old one, and the
   old file was gone from the player and the Files app. 74 unit and 4 UI tests pass, and so do the README's 6 checks on a Release build.
   The hourly check for new songs is unit-tested only. Files replaced before P4 weren't recorded, so they stay on the phone.
