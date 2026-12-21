@@ -60,14 +60,14 @@ func TestNtfyDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Ntfy.Server != "https://ntfy.sh" || c.Ntfy.LinkExpiry != 15*time.Minute || c.Ntfy.HideNames {
+	if c.Ntfy.Server != "https://ntfy.sh" || c.Ntfy.LinkExpiry != 15*time.Minute || c.Ntfy.HideNames || c.Ntfy.OpenPlayer {
 		t.Errorf("ntfy = %+v", c.Ntfy)
 	}
-	c, err = parse([]byte("artists: [A]\nntfy:\n  topic: t\n  link_expiry: 1h\n  hide_names: true\n  server: https://ntfy.example.com\n"))
+	c, err = parse([]byte("artists: [A]\nntfy:\n  topic: t\n  link_expiry: 1h\n  hide_names: true\n  open_player: true\n  server: https://ntfy.example.com\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Ntfy.LinkExpiry != time.Hour || !c.Ntfy.HideNames || c.Ntfy.Server != "https://ntfy.example.com" {
+	if c.Ntfy.LinkExpiry != time.Hour || !c.Ntfy.HideNames || !c.Ntfy.OpenPlayer || c.Ntfy.Server != "https://ntfy.example.com" {
 		t.Errorf("ntfy = %+v", c.Ntfy)
 	}
 	// No topic: nothing to default.

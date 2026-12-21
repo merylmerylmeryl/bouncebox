@@ -99,6 +99,7 @@ func main() {
 		Log:         logger,
 		LinkExpiry:  cfg.Ntfy.LinkExpiry,
 		HideNames:   cfg.Ntfy.HideNames,
+		OpenPlayer:  cfg.Ntfy.OpenPlayer,
 	}
 	switch {
 	case cfg.Ntfy.Topic == "":
@@ -111,7 +112,11 @@ func main() {
 		if cfg.Ntfy.HideNames {
 			names = "song names hidden"
 		}
-		logger.Printf("ntfy: notifying via %s (%s, links work for %s)", cfg.Ntfy.Server, names, cfg.Ntfy.LinkExpiry)
+		tap := "a tap plays the song"
+		if cfg.Ntfy.OpenPlayer {
+			tap = "a tap opens the player"
+		}
+		logger.Printf("ntfy: notifying via %s (%s, %s, links work for %s)", cfg.Ntfy.Server, names, tap, cfg.Ntfy.LinkExpiry)
 	}
 
 	if *testNotify {

@@ -49,6 +49,10 @@ targets:
         CFBundleVersion: "1"
         # The only extra capability: keep playing audio when locked or in the background.
         UIBackgroundModes: [audio]
+        # Lets the Mac's notification open the app (bouncebox://sync).
+        CFBundleURLTypes:
+          - CFBundleURLName: local.bouncebox.player
+            CFBundleURLSchemes: [bouncebox]
         # Shows the app's Documents folder (links to the songs) in the Files app. Both are needed.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

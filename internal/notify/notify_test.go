@@ -27,6 +27,7 @@ func TestSendJSON(t *testing.T) {
 		Body:  "Nova Kite · tap to play",
 		Click: "https://bucket.s3.amazonaws.com/songs/x.m4a?X-Amz-Signature=abc&X-Amz-Expires=900",
 		Tags:  []string{"musical_note"},
+		Links: []Link{{Label: "Play in Safari", URL: "https://bucket.s3.amazonaws.com/songs/x.m4a"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +41,9 @@ func TestSendJSON(t *testing.T) {
 	}
 	if tags, _ := got["tags"].([]any); len(tags) != 1 || tags[0] != "musical_note" {
 		t.Errorf("tags = %v", got["tags"])
+	}
+	if a, _ := json.Marshal(got["actions"]); string(a) != `[{"action":"view","label":"Play in Safari","url":"https://bucket.s3.amazonaws.com/songs/x.m4a"}]` {
+		t.Errorf("actions = %s", a)
 	}
 }
 

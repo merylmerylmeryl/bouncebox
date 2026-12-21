@@ -115,6 +115,9 @@ open BounceboxPlayer.xcodeproj                           # pick your iPhone and 
 In the app, tap **Connect** and enter the bucket, the region and the **phone's** read-only key from step 2. More in
 [the player's README](ios/BounceboxPlayer/README.md).
 
+To make notifications open the player instead of Safari, add `open_player: true` under `ntfy:` in your config and run
+`scripts/launchd.sh install` again.
+
 ---
 
 ## Naming your bounces
@@ -177,6 +180,7 @@ A SwiftUI app with one screen, "Latest bounces". It reads `catalog.json` from yo
 | `ntfy.topic`, `ntfy.server` | Without a topic, there are no notifications. The server defaults to `https://ntfy.sh`. |
 | `ntfy.hide_names` | `true` says `ready at 22:41` instead of the song name. |
 | `ntfy.link_expiry` | How long the tap-to-play link works. Default `15m`, max `168h`. |
+| `ntfy.open_player` | `true` makes a tap open the [iPhone player](#the-iphone-player), which then syncs. Hold the notification down for a "Play in Safari" button with the play link. Install the player first: without it, the tap does nothing. |
 
 Unknown keys are an error, so a typo can't be silently ignored.
 
@@ -253,8 +257,8 @@ re-reads the published catalog and skips anything it still lists. Bouncing an ol
 - With `hide_names: true`, notifications carry no song names, and a test enforces that.
 - No secrets in the repo: AWS keys live in a named profile, and the config file is gitignored.
 
-**Tested like it matters.** The daemon has 106 tests and more test code than production code (about 2.8k vs 2.7k lines).
-The player has 74 unit tests, plus 4 UI tests that drive it in the simulator. On the Mac side:
+**Tested like it matters.** The daemon has 107 tests and more test code than production code (about 2.8k vs 2.7k lines).
+The player has 75 unit tests, plus 5 UI tests that drive it in the simulator. On the Mac side:
 - The watcher runs on a fake clock with injected "busy" and "duration" hooks, so there are no `sleep`-based tests.
 - The S3 client is the real AWS SDK v2, pointed at an `httptest` fake.
 - Conversion tests run the real `afconvert` and `afinfo`.

@@ -29,6 +29,9 @@ struct BounceboxPlayerApp: App {
             PlaylistScreen(playlist: playlist, sync: sync)
                 // Leaving the app or locking the phone changes `isAway`, which cancels this.
                 .task(id: isAway) { if !isAway { await sync.checkWhileOpen() } }
+                // A tap on the Mac's notification. Opening the app already syncs; this is for when it
+                // never left the screen. Any app can open this link, so what it says is ignored.
+                .onOpenURL { _ in Task { await sync.check() } }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Not on every .active: Control Center and call banners pass through .inactive.

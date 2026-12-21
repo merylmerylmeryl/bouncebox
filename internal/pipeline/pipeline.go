@@ -49,6 +49,7 @@ type Pipeline struct {
 	Notifier   Notifier       // nil: no notification
 	LinkExpiry time.Duration  // how long the tap-to-play link works
 	HideNames  bool           // the time (HH:MM) instead of the song name
+	OpenPlayer bool           // a tap opens the iPhone player, and the play link is a button
 	Loc        *time.Location // for the time in generic titles; nil means local
 
 	// Swapped out in tests.
@@ -439,12 +440,22 @@ func (p *Pipeline) Notify(ctx context.Context, b Bounce, key string) error {
 		loc = time.Local
 	}
 	m := Message(b, link, p.LinkExpiry, p.now().In(loc), p.HideNames)
+	if p.OpenPlayer {
+		// The player may still have to download the song, and only does so on
+		// Wi-Fi by default, so the play link stays one press away.
+		m.Click = PlayerURL
+		m.Links = []notify.Link{{Label: "Play in Safari", URL: link}}
+	}
 	if err := p.Notifier.Send(ctx, m); err != nil {
 		return err
 	}
 	p.Log.Printf("notified: %s", b.name())
 	return nil
 }
+
+// PlayerURL opens the iPhone player, which then syncs. It says nothing about
+// the song, and the player ignores everything after the scheme.
+const PlayerURL = "bouncebox://sync"
 
 // Message builds the notification. With hideNames, nothing in it names the
 // song: only the time and the link (whose S3 key is random).

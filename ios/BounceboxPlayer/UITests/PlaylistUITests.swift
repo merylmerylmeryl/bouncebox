@@ -151,6 +151,25 @@ final class PlaylistUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5), "the next song should be playing")
     }
 
+    /// What a tap on the Mac's notification does, from the home screen and with the app already open.
+    func testTheNotificationLinkOpensTheApp() {
+        launchSynced()
+        XCUIDevice.shared.press(.home)
+        let away = expectation(for: NSPredicate { _, _ in
+            MainActor.assumeIsolated { self.app.state != .runningForeground }
+        }, evaluatedWith: nil)
+        wait(for: [away], timeout: 10)
+        XCTAssertNotEqual(app.state, .notRunning)
+        for _ in 0..<2 {
+            XCUIDevice.shared.system.open(URL(string: "bouncebox://sync")!)
+            // iOS may ask first.
+            let open = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+            if open.waitForExistence(timeout: 2) { open.tap() }
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+            waitForSync()
+        }
+    }
+
     private func drag(_ slider: XCUIElement, from: Double, to: Double) {
         slider.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5)).press(
             forDuration: 0.1,

@@ -18,6 +18,20 @@ type Message struct {
 	Body  string
 	Click string
 	Tags  []string // ntfy shortcodes shown as emoji, e.g. "musical_note"
+	Links []Link   // buttons, shown when the notification is held down
+}
+
+// Link is a button that opens a URL.
+type Link struct {
+	Label string
+	URL   string
+}
+
+// action is a button in ntfy's JSON format.
+type action struct {
+	Action string `json:"action"`
+	Label  string `json:"label"`
+	URL    string `json:"url"`
 }
 
 // Ntfy publishes to one topic. It uses ntfy's JSON API, so titles with
@@ -29,13 +43,18 @@ type Ntfy struct {
 }
 
 func (n *Ntfy) Send(ctx context.Context, m Message) error {
+	var actions []action
+	for _, l := range m.Links {
+		actions = append(actions, action{Action: "view", Label: l.Label, URL: l.URL})
+	}
 	body, err := json.Marshal(struct {
 		Topic   string   `json:"topic"`
 		Title   string   `json:"title,omitempty"`
 		Message string   `json:"message"`
 		Click   string   `json:"click,omitempty"`
 		Tags    []string `json:"tags,omitempty"`
-	}{n.Topic, m.Title, m.Body, m.Click, m.Tags})
+		Actions []action `json:"actions,omitempty"`
+	}{n.Topic, m.Title, m.Body, m.Click, m.Tags, actions})
 	if err != nil {
 		return err
 	}

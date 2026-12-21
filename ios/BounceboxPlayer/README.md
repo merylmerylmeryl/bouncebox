@@ -8,6 +8,8 @@ fetches the Mac's `catalog.json` from your private S3 bucket and downloads what'
   it also checks once an hour; S3 only sends the list again if it changed, so that's a few KB.
   Those checks stop when you leave the app or lock the phone. The list
   opens from what's on the phone; nothing waits for the network.
+- **Opens from the Mac's notification**, with `open_player: true` in the Mac's config. The link is `bouncebox://sync`. Any app
+  could open it, so the player ignores what the link says and only checks for new songs.
 - **Checks every download before using it:** the key is exactly `songs/<32 hex>.m4a` or `.mp3`, S3
   says it's the matching audio type, the size matches the catalog to the byte, iOS can play it, and
   the length is within 1 second. A song that fails is left out, listed in Settings, and tried again next time.
@@ -104,6 +106,7 @@ grep -n '^packages:' project.yml || echo "no packages"
 otool -L "$APP/BounceboxPlayer"
 
 # 4. Permissions. Expect: UIBackgroundModes => [audio], and "asks for no permissions"
+#    (CFBundleURLTypes isn't a permission: it's the bouncebox:// link that lets the notification open the app)
 plutil -p Generated/Info.plist
 plutil -p Generated/Info.plist | grep -i UsageDescription || echo "asks for no permissions"
 

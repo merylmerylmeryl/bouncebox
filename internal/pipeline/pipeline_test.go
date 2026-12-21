@@ -633,11 +633,30 @@ func TestNotifiesWithSongName(t *testing.T) {
 	if m.Body != "u never call ;( (no vox) v1.6 is ready, come listen\nNova Kite · link works for 15 min" {
 		t.Errorf("body = %q", m.Body)
 	}
-	if m.Click != "mem://"+got[0]+"?expires=15m0s" {
-		t.Errorf("click = %q", m.Click)
+	if m.Click != "mem://"+got[0]+"?expires=15m0s" || len(m.Links) != 0 {
+		t.Errorf("click = %q, links = %v", m.Click, m.Links)
 	}
 	if !strings.Contains(h.logs.String(), "notified: u never call ;( (no vox) v1.6") {
 		t.Errorf("logs = %s", h.logs.String())
+	}
+}
+
+func TestOpenPlayerKeepsThePlayLinkAsAButton(t *testing.T) {
+	h := newHarness(t)
+	n := h.withNotifier()
+	h.p.OpenPlayer = true
+	h.bounce("111 nova kite - PAPER MOON - v3.1 12-17-26.wav")
+	got := h.work()
+	if len(n.sent) != 1 || len(got) != 1 {
+		t.Fatalf("sent %d notifications, delivered %v", len(n.sent), got)
+	}
+	m := n.sent[0]
+	if m.Click != "bouncebox://sync" {
+		t.Errorf("click = %q", m.Click)
+	}
+	want := notify.Link{Label: "Play in Safari", URL: "mem://" + got[0] + "?expires=15m0s"}
+	if len(m.Links) != 1 || m.Links[0] != want {
+		t.Errorf("links = %v, want %v", m.Links, want)
 	}
 }
 
@@ -645,6 +664,7 @@ func TestHideNamesKeepsSongOutOfNotification(t *testing.T) {
 	h := newHarness(t)
 	n := h.withNotifier()
 	h.p.HideNames = true
+	h.p.OpenPlayer = true
 	h.bounce("111 nova kite - PAPER MOON - v3.1 12-17-26.wav")
 	h.work()
 	if len(n.sent) != 1 {
@@ -654,7 +674,7 @@ func TestHideNamesKeepsSongOutOfNotification(t *testing.T) {
 	if m.Title != "fresh bounce!! 🍜" || m.Body != "ready at 22:41, come listen\nlink works for 15 min" {
 		t.Errorf("message = %+v", m)
 	}
-	all := strings.ToLower(m.Title + m.Body + m.Click)
+	all := strings.ToLower(fmt.Sprintf("%+v", m))
 	for _, leak := range []string{"paper", "moon", "nova", "kite", "3.1"} {
 		if strings.Contains(all, leak) {
 			t.Errorf("notification contains %q: %+v", leak, m)

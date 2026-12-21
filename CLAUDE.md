@@ -20,19 +20,20 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - **Night 5 (ntfy): done.** The real push was verified Dec 19 with `-test-notify`: it arrived on the phone, and
   tapping it played the song straight from S3. Each upload sends `fresh bounce!! 🍜` /
   `<title> (<variant>) v<version> is ready, come listen` + artist and link life (reworded Dec 21), and the tap opens a 15-minute presigned S3 link (a tampered signature gets 403).
-  `bouncebox://sync` is unused until the app exists.
+  With `ntfy.open_player: true` (on in the owner's config since Dec 21), the tap opens `bouncebox://sync` (the iPhone player) instead,
+  and the S3 link becomes a "Play in Safari" button. Confirmed with a real tap on the phone Dec 21 (iOS asked for permission first).
 - **Night 6 (SQLite state + retry queue): done.** `state.db` replaced `seen.json`. A bounce is queued in the
   same transaction that marks it seen, and each step is saved as it finishes. A failure is retried with backoff
   (30s doubling to a 5 min cap, never dropped), and a restart or a wake from sleep retries right away and starts the backoff over. The S3 key is
   saved before the upload, so a retry overwrites the same object: no orphans. Checked end to end on a scratch
   folder (real lsof/afinfo/afconvert, no S3): a forced catalog-save failure was retried and finished after a restart.
   The wake retry hasn't been seen under a real sleep yet.
-- **Night 7 (run and harden): in progress.** `scripts/launchd.sh install|uninstall|status` builds to a fixed path
+- **Night 7 (run and harden): done.** `scripts/launchd.sh install|uninstall|status` builds to a fixed path
   and loads `local.bouncebox` (template `scripts/local.bouncebox.plist`), logging to `~/Library/Logs/bouncebox.log`.
   Verified Dec 19 with scratch-state probe jobs: launchd reads `~/Music/Logic/Bounces` with no prompt and no Full
   Disk Access, and lsof/afinfo/afconvert work under launchd. Installed for real since Dec 19, and it delivered a real
-  bounce from the real folder. The Wi-Fi-off and reboot tests in `docs/running.md` passed Dec 21. The owner dropped the sleep test (not relevant enough).
-  Left: a bounce while the daemon is stopped, and tracing a WAV+MP3 bounce.
+  bounce from the real folder. The Wi-Fi-off, reboot and bounce-while-stopped tests in `docs/running.md` passed Dec 21. The owner dropped the sleep test (not relevant enough).
+  A real WAV+MP3 bounce was never traced: the owner doesn't bounce both formats.
 
 - **iPhone player P1 (play one file): works on the phone (Dec 20).** `ios/BounceboxPlayer/` (see its README).
   11 Swift Testing tests pass on the iPhone 16 Pro Max simulator (iOS 27.3), and the README's 5 "verify it yourself"
@@ -67,6 +68,7 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - The Files app shows Documents, which holds hard links to the newest versions under readable names (`Library.updateShared`). A link
   is recognized by its inode, never by name, so the owner's own files there are never touched. Once a replaced
   file leaves `songs/`, its link can no longer be recognized, so `deleteReplaced` updates the links first and stops if that fails.
+- `bouncebox://` (registered in `project.yml`) only runs `check()`. Any app can open it, so never act on what the URL says.
 - Nothing is read at `init`: `opened()` loads the library, because iOS can prewarm the app while files are still locked.
 - The NEW badge goes when that version starts playing, however it was started (`PlayerModel.onPlay`), or when a new visit starts.
 - `PlaylistModel.current` is what's in the player, which can be an older version than the list shows while it plays.

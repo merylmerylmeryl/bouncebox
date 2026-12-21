@@ -38,3 +38,4 @@ ntfy:
   # server: https://ntfy.sh
   # hide_names: true      # "ready at 22:41" instead of the song name
   # link_expiry: 15m      # how long the tap-to-play link works (max 168h)
+  # open_player: true     # a tap opens the iPhone player (install it first); hold the notification for the play link

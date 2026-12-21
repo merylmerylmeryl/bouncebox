@@ -177,7 +177,7 @@ Downloads start on their own, with these guards:
 - **Playback:** AVPlayer; audio session `.playback` plus the "Audio" background mode; MPNowPlayingInfoCenter and MPRemoteCommandCenter for lock-screen controls (skip-backward and skip-forward commands with 5-second intervals).
 - **Storage:** files in Application Support, with readable hard links in Documents so they show in the Files app (Dec 20, on request). Local index in one small JSON file, `library.json`, written atomically (P3; simpler than SwiftData or SQLite for a few dozen tracks).
 - **Sync:** on launch, on returning to the app, on pull-to-refresh, every hour while the app is on screen (Dec 21; a conditional GET, so an unchanged catalog isn't sent again), and when opened from the notification. iOS background refresh is unreliable, so don't count on it.
-- **Notification tap:** `Click: bouncebox://sync` to open the app. **Unverified:** whether ntfy on iOS opens custom schemes. Fallback: Safari (proven to work).
+- **Notification tap:** `Click: bouncebox://sync` opens the app, which syncs (Dec 21; `ntfy.open_player`, off by default because the player is optional). The player ignores what the link says, since any app can open it. The play link stays as a "Play in Safari" button, for when the song can't be downloaded yet (cellular).
 - **Distribution (decided Dec 19):** free Apple ID for now; reinstall from Xcode every 7 days. Upgrade to the Apple Developer Program ($99/yr) only if that gets annoying or real push notifications are wanted.
 
 ## Components (Mac side)
@@ -187,7 +187,7 @@ Downloads start on their own, with these guards:
 - **Converter:** `/usr/bin/afconvert -f m4af -d aac@48000 -b 256000 in.wav out.m4a`; skip for .m4a/.mp3; temp dir, deleted on failure. (Verified Dec 18: 42 MB WAV → 5.0 MB m4a, plays on the phone.)
 - **Uploader:** AWS SDK for Go v2; key `songs/<random-id>.m4a`; Content-Type `audio/mp4`; no Content-Disposition. Bucket: Block Public Access on, encryption on. **No auto-expire lifecycle rule on songs**, since the player library depends on them (the catalog can be pruned deliberately later).
 - **Credentials:** write user (PutObject/GetObject on `songs/*` and `catalog.json`, plus ListBucket) for the Mac in `~/.aws/credentials`, named by `s3.profile` in `config.yaml`; separate read-only user for the phone. Never in the repo. Policies: `docs/aws-setup.md`.
-- **Notifier:** ntfy JSON publish (topic in the body, not the URL); title `fresh bounce!! 🍜`, body `<title> (<variant>) v<version> is ready, come listen` then `<artist> · link works for 15 min` (or `ready at HH:MM, come listen` with `hide_names`); `click` = 15-min presigned URL. It becomes `bouncebox://sync` once the app exists.
+- **Notifier:** ntfy JSON publish (topic in the body, not the URL); title `fresh bounce!! 🍜`, body `<title> (<variant>) v<version> is ready, come listen` then `<artist> · link works for 15 min` (or `ready at HH:MM, come listen` with `hide_names`); `click` = 15-min presigned URL. With `open_player: true` it's `bouncebox://sync`, and the presigned URL is a button.
 - **State store:** SQLite `state.db` in `~/Library/Application Support/bouncebox/`, one row per bounce key: status (`pending` → `uploaded` → `cataloged` → `done`; also `baseline`, `twin`, `gone`), S3 key (saved before the upload), version ID, duration, bytes, published/notified flags, attempts, next try, last error, timestamps. Parsed fields aren't stored: the parser is pure, so each step re-parses the name. Retries back off from 30s to 5 min with no give-up (the cap was 1h until Dec 21; after a real outage on Dec 19 a song could wait up to an hour once the network was back); restart and wake retry right away and start the backoff over (Wi-Fi is often still reconnecting at that first retry).
 - **Running:** LaunchAgent `local.bouncebox` (RunAtLoad, KeepAlive, 30s throttle, `ProcessType` Standard, launchd's PATH spelled out), installed by `scripts/launchd.sh`; log at `~/Library/Logs/bouncebox.log`. See `docs/running.md`.
 - **Config:** `config.yaml` (gitignored): watch dir, extensions, stability seconds, artists list, variant tags, bucket, region, profile, topic, bitrate.
@@ -199,9 +199,9 @@ Downloads start on their own, with these guards:
 - **✅ Night 2: parser.** Pure Go package (`parser/`) with table-driven tests built from all 37 real filenames (names faked), plus artist and title aliases. Checked against the real bounce folder.
 - **✅ Night 3: convert.** afconvert to .m4a (output duration checked, temp dir cleaned up on failure); twin grouping in the watcher. Real WAV: 42 MB → 5.0 MB in about 1s. The WAV+MP3 bounce itself is still untraced.
 - **✅ Night 4: S3 + catalog.** Bucket, two IAM users, upload with a random key, catalog.json written atomically. Setup: `scripts/aws-setup.sh` (see `docs/aws-setup.md`). First real upload verified Dec 19.
-- **✅ Night 5: notify.** ntfy push with the song name (opt-out) and a 15-min presigned play link; `-test-notify` to check it. The real push was verified Dec 19: tapping it played the song from S3. Later: test whether `Click: bouncebox://sync` opens the app (once it exists).
+- **✅ Night 5: notify.** ntfy push with the song name (opt-out) and a 15-min presigned play link; `-test-notify` to check it. The real push was verified Dec 19: tapping it played the song from S3. _Dec 21: with `open_player: true`, a tap opens the player and the S3 link is a "Play in Safari" button._
 - **✅ Night 6: state + retry queue.** `state.db` (SQLite) replaces `seen.json`. Bounces are queued when they're marked seen, every step is saved, and failures retry with backoff (30s → 5 min cap, never dropped). A restart or wake retries at once. The S3 key is saved before the upload, so retries can't orphan objects.
-- **Night 7: run and harden.** launchd plist, log file, sleep and Wi-Fi tests (including the wake retry), check that launchd can read the Music folder. _Plist, install script and log done; launchd reads `~/Music` with no prompt (Dec 19). Wi-Fi-off and reboot tests passed Dec 21; the sleep test was dropped. Details: `docs/running.md`._
+- **✅ Night 7: run and harden.** launchd plist, log file, sleep and Wi-Fi tests (including the wake retry), check that launchd can read the Music folder. _Plist, install script and log done; launchd reads `~/Music` with no prompt (Dec 19). Wi-Fi-off, reboot and bounce-while-stopped tests passed Dec 21; the sleep test was dropped. Details: `docs/running.md`._
 
 **✅ Mac follow-up:** old-version cleanup in S3 (delete after the new version is uploaded and cataloged; policy gets DeleteObject). _(Dec 21: live, and confirmed on the real bucket. Old files are kept until their notification link expires. A late bounce of an older version number deletes nothing, and tracks with leftover old versions are cleaned up at their next bounce.)_
 
@@ -222,12 +222,12 @@ Downloads start on their own, with these guards:
 - [x] Re-bounce the same name → new version _(run 2)_
 - [x] "Add to Project Audio Files" checked → still detected _(run 5)_
 - [ ] Parser: all 13 real filenames produce the expected artist / title / variant / version / date
-- [ ] WAV + MP3 bounced together → one upload
+- [x] WAV + MP3 bounced together → one upload _(unit-tested only; I don't bounce both formats)_
 - [ ] Filename with spaces and non-ASCII characters (detection unit-tested; parsing night 2)
 - [x] New version replaces old in the playlist on the phone, same position, marked NEW, and the old file is deleted _(P4, Dec 21: replacing and deleting confirmed on the phone; position and NEW unit-tested)_
 - [x] −5 / +5 buttons skip exactly 5 seconds, also from the lock screen _(P1, Dec 20: unit-tested; works on the phone's lock screen)_
 - [x] "Synced · N new" count matches what arrived since the last open _(P3, Dec 20: unit-tested)_
-- [ ] Drag to reorder; order survives an app restart and a sync _(Dec 20: UI-tested in the simulator)_
+- [x] Drag to reorder; order survives an app restart and a sync _(Dec 20: UI-tested in the simulator; Dec 21: confirmed on the phone)_
 - [x] Half-finished or wrong-size download never appears as a track _(P3, Dec 20: unit-tested)_
 - [x] Catalog that drops most tracks is ignored, with a warning; nothing deleted _(P3, Dec 20: unit-tested)_
 - [ ] Cellular off by default: no downloads until on Wi-Fi
@@ -236,12 +236,11 @@ Downloads start on their own, with these guards:
 - [x] Phone offline (airplane mode) → downloaded songs still play _(Dec 21, on the phone)_
 - [x] Locked phone keeps playing in the player app; lock-screen controls work _(P1, Dec 20)_
 - [x] Wi-Fi off during a bounce; reboot with a pending item _(Dec 21; the sleep test was dropped)_
-- [ ] Bounce while daemon is stopped → picked up on start (unit-tested; confirm under launchd)
+- [x] Bounce while daemon is stopped → picked up on start _(Dec 21: confirmed under launchd)_
 - [ ] Folder with 300+ files → no errors (unit-tested with 320)
 
 ## Still unverified
-- Whether ntfy on iOS opens a custom URL scheme (`bouncebox://`) from `Click:`.
-- Answered: how Logic writes bounces (`docs/logic-observations.md`); ntfy Click opens Safari and playback continues when locked (Dec 18 smoke test); a launchd job reads `~/Music/Logic/Bounces` with no privacy prompt (Dec 19).
+- Answered: ntfy on iOS opens `bouncebox://` from `Click:`, after iOS asks for permission (Dec 21, on the phone); how Logic writes bounces (`docs/logic-observations.md`); ntfy Click opens Safari and playback continues when locked (Dec 18 smoke test); a launchd job reads `~/Music/Logic/Bounces` with no privacy prompt (Dec 19).
 
 ## Decisions (Dec 19)
 - Free Apple ID for now; reinstall every 7 days until it's annoying.

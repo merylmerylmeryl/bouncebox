@@ -47,6 +47,7 @@ type Ntfy struct {
 	Topic      string        `yaml:"topic"`       // secret: anyone who knows it can subscribe
 	HideNames  bool          `yaml:"hide_names"`  // true: the time (HH:MM) instead of the song name
 	LinkExpiry time.Duration `yaml:"link_expiry"` // how long the play link works; default 15m, max 7 days
+	OpenPlayer bool          `yaml:"open_player"` // true: a tap opens the iPhone player, and the play link is a button
 }
 
 const (
