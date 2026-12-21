@@ -1,0 +1,10 @@
+// Committed defaults. The simulator needs nothing else.
+//
+// To install on your iPhone, copy Local.xcconfig.example to Local.xcconfig
+// (gitignored) and fill in your Team ID and a bundle ID of your own.
+
+PRODUCT_BUNDLE_IDENTIFIER = local.bouncebox.player
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+
+#include? "Local.xcconfig"

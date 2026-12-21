@@ -1,0 +1,9 @@
+// Copy to Local.xcconfig (gitignored) to install on your own iPhone.
+//
+// DEVELOPMENT_TEAM: your Personal Team ID (10 characters). Xcode shows it after
+// you add your Apple ID under Settings › Accounts.
+// PRODUCT_BUNDLE_IDENTIFIER: must be unique across all of Apple, so make it yours,
+// e.g. com.<something-only-you-use>.bouncebox.
+
+DEVELOPMENT_TEAM = ABCDE12345
+PRODUCT_BUNDLE_IDENTIFIER = com.example-yourname.bouncebox

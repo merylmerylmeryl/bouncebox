@@ -1,9 +1,9 @@
 # Bouncebox: Logic Bounce → My Own iPhone Music Player
 
-_Plan v3, Dec 18, 2026. Merges the repo plan (night 1 results, privacy decisions) with the player and filename-parser design._
+_Plan v4, Dec 19, 2026. v3 plus the lean player v1 design (one screen, colors, controls, safe automatic downloads). Mockup: https://claude.ai/artifact/JTnpXc6bXvgJ2rTB7tBT8h_
 
 ## Goal
-When I bounce a song in Logic Pro, the file ends up **stored on my iPhone inside my own music player** within about a minute, playable offline. The player reads the filename to work out artist, song, variant and version, files the bounce under the right track, and **replaces the old version with the new one in every playlist** (older versions stay in that track's history). A push notification tells me it arrived. No AirDrop, no Files app, no Apple Music subscription.
+When I bounce a song in Logic Pro, the file ends up **stored on my iPhone inside my own music player** within about a minute, playable offline. The player reads the filename to work out artist, song, variant and version, files the bounce under the right track, and **replaces the old version with the new one in every playlist**. Old versions are deleted from both the phone and S3; the original WAVs stay in the Mac's Bounces folder. A push notification tells me it arrived. No AirDrop, no Files app, no Apple Music subscription.
 
 ## Requirements
 1. Detect new bounces automatically.
@@ -84,13 +84,14 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
     ]
   }],
   "unsorted": [
-    {"source": "vox - MAIN #31.aif", "reason": "no known artist, no version", "added": "2026-12-18T22:41:00Z"}
+    {"source": "vox - TAKE #12.aif", "reason": "no known artist, no version", "added": "2026-12-18T22:41:00Z"}
   ]
 }
 ```
 - Track IDs are stable: `trk_` + the first 12 hex characters of sha256(artist, title, variant), lower-cased, so they survive re-parses. A test pins the value.
 - Versions are newest first: highest version, then date, then `added` (upload time). `date` is null when the name has none.
-- Re-bouncing the same version number replaces that entry. The old object stays in the bucket.
+- Re-bouncing the same version number replaces that entry.
+- **Only the newest version is kept (decided Dec 19).** Once a newer version is uploaded and the new catalog is published, the daemon deletes the older version's object from S3 and drops it from the catalog. Deletion happens only after both succeed, so a failed upload never leaves a track with no file. Needs `s3:DeleteObject` on `songs/*` for the Mac's write user (update the policy in `docs/aws-setup.md`). Recovery: re-bounce or re-upload from the WAV in `~/Music/Logic/Bounces`; if that WAV is deleted too, the old version is gone for good.
 - `unsorted` lists names that didn't parse. They aren't uploaded; they're listed so the phone can show what was skipped.
 - The daemon's local `catalog.json` is the source of truth, and it's published after each change. A single S3 PUT replaces an object atomically, so the phone sees the old or the new catalog, never half of one. That makes the planned temp-key-then-copy step unnecessary. The catalog is served with `Cache-Control: no-cache`.
 - If the local catalog is missing, the daemon starts from the one in S3, so it never publishes an empty catalog over the phone's library.
@@ -99,15 +100,85 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - **MVP:** a second IAM user with read-only access (s3:GetObject on this bucket). Its keys are entered once in the app's settings and stored in the iOS Keychain. The app signs its requests. Fine for a personal app.
 - **Later (portfolio upgrade):** a tiny Go Lambda behind an HTTPS endpoint that checks a secret token and returns presigned URLs. No AWS keys on the phone.
 
-## Player app (SwiftUI)
-- **Playback:** AVPlayer; audio session category `.playback` plus the "Audio" background mode, so it keeps playing when locked; lock-screen and Control Center controls via MPNowPlayingInfoCenter and MPRemoteCommandCenter.
-- **Storage:** files in the app's Application Support folder (not visible in Files). Local library index in SwiftData or SQLite.
-- **Sync:** on launch, on pull-to-refresh, and when opened from the notification. Fetch the catalog, download missing versions, then update the library. iOS background refresh is unreliable, so don't count on it.
-- **Version policy (default; confirm):** keep the newest version of every track downloaded. Older versions are listed in the track's history and downloaded on demand, then evicted later.
-- **Screens:** Library (tracks grouped by artist, newest version shown), Track (version history, play any version), Playlists, Now Playing.
-- **Smart playlists:** Latest of everything; This week's bounces; Unfinished (no version marked final); By artist; Instrumentals (variant = no vox). A/B compare between the last two versions at the same timestamp comes later.
-- **Notification tap:** the ntfy `Click:` header uses a custom URL scheme (`bouncebox://sync`) to open the app and sync. **Unverified:** whether ntfy on iOS opens custom schemes. Fallback: the tap opens Safari (proven to work), and the app syncs next time it opens.
-- **Distribution:** the Apple Developer Program ($99/yr) is practically required. With a free Apple ID the app must be reinstalled from Xcode every 7 days. Push notifications to my own app (replacing ntfy later) also need it.
+## Player app (SwiftUI): v1 is lean
+**Scope of v1: one screen.** A single playlist, "Latest bounces": every track, each at its newest version, with the player docked at the bottom. No other screens yet. Mockup: https://claude.ai/artifact/JTnpXc6bXvgJ2rTB7tBT8h
+
+**Must work in v1**
+- Play (from the top) and Shuffle buttons; play/pause, previous, next, a scrubber you can drag, and **−5 / +5 second** skip buttons (5, not 10).
+- "Synced · N new" status under the title: plain text, not a button. N = versions that arrived since the app was last opened.
+- **Reorder by dragging** (long-press and drag on iPhone, like most music apps). The custom order is saved locally. A brand-new track goes to the top; a new version of an existing track keeps that track's spot.
+- Each row shows title + badges over artist · date on the left, and duration (white) over version on the right.
+- **The core feature:** when a new version of a track arrives, it replaces the old one in the playlist, in the same position, marked NEW. Track identity = artist + title + variant, so a "no vox" version never replaces the full mix. The old version's file is deleted from the phone once the new one is verified.
+- Offline playback; keeps playing when locked; lock-screen and Control Center controls.
+- Fast: opens straight to the playlist from the local index, then syncs in the background. Nothing waits on the network.
+- Target device: iPhone 16 Pro Max (440 × 956 pt). Lay out for it first; other sizes just need to not break.
+
+**Look (final v1 mockup, Dec 19)**
+Mockup: https://claude.ai/artifact/JTnpXc6bXvgJ2rTB7tBT8h. Tidal-style layout on a nightcore night-city background, iPhone 16 Pro Max.
+
+*Screen, top to bottom*
+- "BOUNCEBOX" wordmark, top left.
+- Header: cover tile (neon pink ramen cat, 3/4 view, happy slanted eyes, white chopsticks), "PLAYLIST" label, **Latest bounces** title, pink "✓ Synced · 1 new" line under it.
+- Play (lilac pill) and Shuffle (dark pill, purple-blue 2px border).
+- Track list on a dark tint: number · title (fuchsia when playing) · tag chips (outlined: NO VOX, NO GUITAR) · NEW badge (pink) · artist · date underneath; right side: duration (white) over version (lavender). No download checkmarks. Drag to reorder.
+- Player card docked at the bottom (near-black, 2px blue-violet border): solid fuchsia music-note tile, title (fuchsia), artist · date · version, scrubber (fuchsia fill), then −5 (counterclockwise arrow), previous, play/pause (lilac circle), next, +5 (clockwise arrow).
+
+*Background (decorative, behind everything)*
+- Five wide black buildings plus a lighter back row. Big rounded-rectangle windows, one color per building: fuchsia or blue-violet. Solid black frame, divider and sill; light top-to-bottom gradient; small corner shine; soft glow in the window's color. About 4 windows per building are dark.
+- White and lavender four-point twinkle stars with a purple glow, scattered unevenly.
+- Nearly white crescent moon, upper right, with a soft pink glow.
+- Dark tint behind the list and player down to the bottom edge; lights behind the header dimmed about 50% so text stays readable.
+- On iOS: bundle the city, stars and moon as one vector or @3x image; don't draw hundreds of shapes at runtime.
+
+*Colors*
+- Page `#0E0B24` · panels `#1A1442` · player card `#010104` with `#471DFF` border · list tint `#0E0B24` at ~90%
+- Text `#F1ECFF` · muted `#B7A9FF` · outlines `#7A5CFF` (Shuffle border `#5630FF`)
+- Fuchsia (playing title, scrubber, note, Synced) `#FF4FD8` · NEW badge `#F6B6DD` · Play / play-pause fill `#E4DDFF`
+- Windows: fuchsia `#FF6FE0 → #F22EC2 → #C8129A`, violet `#A283FF → #7A45FF → #5A24EE`; moon `#FFF4FC`
+
+*Type (decided Dec 19):* the app uses the built-in iOS fonts: SF Pro Rounded, heavy, for the BOUNCEBOX wordmark and the "Latest bounces" title; SF Pro for everything else. (The mockup uses Inter and M PLUS Rounded 1c, which look nearly the same; bundling those is an option later.)
+
+*Art:* **No AI art.** The ramen cat is a simple vector placeholder icon. Later, a real artist draws the mascot, who could bob her head to the beat.
+
+**Design handoff to Claude Code**
+Files in `ios/design/` (gitignored: the mockup shows real artist names and song titles, and the repo is public):
+- `mockup.png`: exported from the mockup (Share › Export › PNG, 2×). What the screen should look like.
+- `bouncebox-mockup-source.html`: the mockup's full source (sent in chat Dec 19). Exact sizes, spacing, all text, and the SVG shapes for the cat, music note, icons, city, stars and moon. It doesn't open as a normal web page, but Claude Code can read it. Use this instead of the HTML export.
+- Fonts aren't included in exports (the mockup loads them from Google Fonts). The app uses SF Pro / SF Pro Rounded instead; see *Type* above.
+
+Prompt for the screen step (P2):
+```
+Build the main screen in SwiftUI to match ios/design/mockup.png.
+Use the "Look" section of docs/PLAN.md for colors and fonts, and
+ios/design/bouncebox-mockup-source.html for exact sizes, spacing,
+text and SVG shapes (cat, music note, icons).
+Target iPhone 16 Pro Max (440x956 pt).
+Turn the city background (buildings, stars, moon) into one asset
+in Assets.xcassets instead of drawing it in code.
+When done, run it in the simulator and show me a screenshot next
+to the mockup.
+```
+Then compare side by side, name what's off ("moon too small", "rows too tall"), and have it fix those until it matches.
+
+**Automatic downloads, done safely**
+Downloads start on their own, with these guards:
+- **Trusted source only.** Files come only from my private bucket. Only the Mac's write user can add files; the phone's key is read-only, so a leaked phone key can't plant anything.
+- **Only expected files.** Download only keys under `songs/` that the catalog lists, with Content-Type `audio/mp4`. Anything else is skipped and logged.
+- **Verify before use.** Download to a temp file, check the byte count matches the catalog, check AVFoundation opens it and the duration matches (±1s), then move it into the library. A failed or half download never shows up as a track; it retries later.
+- **Never delete because of the catalog.** If a track disappears from the catalog, mark it "not on Mac" instead of deleting it. If a new catalog would drop more than half the tracks at once, ignore it and show a warning (protects against a broken or empty catalog wiping the phone).
+- **Wi-Fi only by default**, with a setting to allow cellular.
+- **Storage:** only the newest version of each track is kept. The old file is removed from the phone only after the new one passes verification, so a track is never left with nothing to play. Show total storage used in settings.
+- Audio files are only ever played, never opened as anything else, so a bad file can't do more than fail to play.
+
+**Later (not v1)**
+- Multiple playlists, smart playlists (This week, Unfinished, By artist, Instrumentals), a library screen, mascot animation. (Version history and A/B compare are off the table while old versions are deleted.)
+
+**Under the hood**
+- **Playback:** AVPlayer; audio session `.playback` plus the "Audio" background mode; MPNowPlayingInfoCenter and MPRemoteCommandCenter for lock-screen controls (skip-backward and skip-forward commands with 5-second intervals).
+- **Storage:** files in Application Support (not visible in Files). Local index in SwiftData or SQLite.
+- **Sync:** on launch, on pull-to-refresh, and when opened from the notification. iOS background refresh is unreliable, so don't count on it.
+- **Notification tap:** `Click: bouncebox://sync` to open the app. **Unverified:** whether ntfy on iOS opens custom schemes. Fallback: Safari (proven to work).
+- **Distribution (decided Dec 19):** free Apple ID for now; reinstall from Xcode every 7 days. Upgrade to the Apple Developer Program ($99/yr) only if that gets annoying or real push notifications are wanted.
 
 ## Components (Mac side)
 - **Watch folder:** `~/Music/Logic/Bounces` (Logic's default). Confirm that Logic keeps bouncing here across projects.
@@ -132,12 +203,14 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - **✅ Night 6: state + retry queue.** `state.db` (SQLite) replaces `seen.json`. Bounces are queued when they're marked seen, every step is saved, and failures retry with backoff (30s → 1h cap, never dropped). A restart or wake retries at once. The S3 key is saved before the upload, so retries can't orphan objects.
 - **Night 7: run and harden.** launchd plist, log file, sleep and Wi-Fi tests (including the wake retry), check that launchd can read the Music folder. _Plist, install script and log done; launchd reads `~/Music` with no prompt (Dec 19). Manual tests: `docs/running.md`._
 
-**iPhone player** (decide on the $99 developer account before starting)
-- **P1: play one file.** Xcode project; play a bundled m4a; background audio; lock-screen controls. Proves the hardest iOS parts first.
-- **P2: sync.** Settings screen for the read-only keys (Keychain); fetch catalog.json; download newest versions; show a plain list.
-- **P3: library.** Tracks grouped by artist, newest version shown, version history screen, Unsorted list.
-- **P4: playlists.** Manual playlists of tracks that auto-resolve to the newest version, plus the smart playlists.
-- **P5: polish.** URL scheme from the notification, download-on-demand for old versions, storage cleanup, A/B compare.
+**Mac follow-up:** old-version cleanup in S3 (delete after the new version is uploaded and cataloged; policy gets DeleteObject).
+
+**iPhone player** (free Apple ID; reinstall every 7 days)
+- **✅ P1: play one file.** _(Dec 20: runs on the phone; plays when locked; lock-screen ±5 works.)_ Xcode project; play a bundled m4a; play/pause, scrubber, −5/+5; background audio; lock-screen controls. Proves the hardest iOS parts first.
+- **P2: the v1 screen.** Build the mockup's playlist + docked player in SwiftUI with the colors above, from a hard-coded sample catalog, including drag to reorder.
+- **P3: sync + safe downloads.** Settings for the read-only keys (Keychain); fetch catalog.json; automatic downloads with every guard above; local index.
+- **P4: version replacement.** New version replaces old in place, NEW badge, old file deleted from the phone after the new one is verified; tests for the no-vox rule and the "catalog dropped half the tracks" guard. **v1 done.**
+- **Later:** multiple playlists, smart playlists, library screen, mascot art.
 
 **Later:** Go Lambda token endpoint to replace phone AWS keys; real push via APNs to replace ntfy; AI fallback for odd filenames.
 
@@ -151,10 +224,17 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - [ ] Parser: all 13 real filenames produce the expected artist / title / variant / version / date
 - [ ] WAV + MP3 bounced together → one upload
 - [ ] Filename with spaces and non-ASCII characters (detection unit-tested; parsing night 2)
-- [ ] New version replaces old in a playlist on the phone; old version still in history
+- [ ] New version replaces old in the playlist on the phone, same position, marked NEW
+- [x] −5 / +5 buttons skip exactly 5 seconds, also from the lock screen _(P1, Dec 20: unit-tested; works on the phone's lock screen)_
+- [ ] "Synced · N new" count matches what arrived since the last open
+- [ ] Drag to reorder; order survives an app restart and a sync
+- [ ] Half-finished or wrong-size download never appears as a track
+- [ ] Catalog that drops most tracks is ignored, with a warning; nothing deleted
+- [ ] Cellular off by default: no downloads until on Wi-Fi
+- [ ] Old version deleted from S3 only after the new upload and catalog both succeed; failed upload leaves the old one in place
 - [ ] No-vox version does not replace the full mix
 - [ ] Phone offline (airplane mode) → downloaded songs still play
-- [ ] Locked phone keeps playing in the player app; lock-screen controls work
+- [x] Locked phone keeps playing in the player app; lock-screen controls work _(P1, Dec 20)_
 - [ ] Wi-Fi off mid-upload; Mac asleep mid-upload; reboot with a pending item
 - [ ] Bounce while daemon is stopped → picked up on start (unit-tested; confirm under launchd)
 - [ ] Folder with 300+ files → no errors (unit-tested with 320)
@@ -163,9 +243,9 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 - Whether ntfy on iOS opens a custom URL scheme (`bouncebox://`) from `Click:`.
 - Answered: how Logic writes bounces (`docs/logic-observations.md`); ntfy Click opens Safari and playback continues when locked (Dec 18 smoke test); a launchd job reads `~/Music/Logic/Bounces` with no privacy prompt (Dec 19).
 
-## Open decisions
-- Apple Developer Program ($99/yr) before starting the player?
-- Version policy: keep only the newest version downloaded (default), or keep every version on the phone?
+## Decisions (Dec 19)
+- Free Apple ID for now; reinstall every 7 days until it's annoying.
+- Keep only the newest version of each track, on the phone and in S3.
 
 ## Cost
-About 5–8 MB per song. S3 storage: cents a month at this volume. ntfy.sh: free. Apple Developer Program: $99/yr if chosen.
+About 5–8 MB per song. S3 storage: cents a month at this volume. ntfy.sh: free. Apple Developer Program: not for now ($99/yr if ever).

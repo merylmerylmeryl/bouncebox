@@ -3,3 +3,5 @@
 *.out
 .DS_Store
 config.yaml
+# The mockup shows real artist names and song titles (docs/PLAN.md, "Design handoff")
+ios/design/

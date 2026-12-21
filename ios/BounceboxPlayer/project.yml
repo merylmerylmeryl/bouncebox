@@ -1,0 +1,66 @@
+# XcodeGen spec for the iPhone player. This file is the source of truth:
+# the .xcodeproj and Generated/Info.plist are built from it (`xcodegen generate`)
+# and are not committed.
+#
+# No `packages:` section on purpose: the app uses only Apple's frameworks.
+
+name: BounceboxPlayer
+
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  # Marks the project as checked by this Xcode, so it stops offering "recommended settings".
+  xcodeVersion: "27.3"
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # What Xcode 27.3's "recommended settings" prompt asks for.
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    STRING_CATALOG_GENERATE_SYMBOLS: YES
+
+targets:
+  BounceboxPlayer:
+    type: application
+    platform: iOS
+    # Bundle ID and signing team. Defaults work in the simulator; your iPhone
+    # needs Config/Local.xcconfig (see Config/Local.xcconfig.example).
+    configFiles:
+      Debug: Config/App.xcconfig
+      Release: Config/App.xcconfig
+    sources:
+      - path: Sources
+      # The test song is yours and stays out of the public repo (gitignored).
+      # Without it the app still builds and says the file is missing.
+      - path: Resources/test.m4a
+        optional: true
+        buildPhase: resources
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Bouncebox
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        # The only extra capability: keep playing audio when locked or in the background.
+        UIBackgroundModes: [audio]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1" # iPhone only
+    scheme:
+      testTargets:
+        - BounceboxPlayerTests
+
+  BounceboxPlayerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: BounceboxPlayer
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"

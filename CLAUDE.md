@@ -33,6 +33,19 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   Disk Access, and lsof/afinfo/afconvert work under launchd. Left: install for real, then the manual sleep, Wi-Fi
   and reboot tests in `docs/running.md`.
 
+- **iPhone player P1 (play one file): works on the phone (Dec 20).** `ios/BounceboxPlayer/` (see its README).
+  11 Swift Testing tests pass on the iPhone 16 Pro Max simulator (iOS 27.3), and the README's 5 "verify it yourself"
+  checks pass on a Release build. Installed on the owner's iPhone with a free Apple ID; the team and bundle ID
+  live in the gitignored `Config/Local.xcconfig`. Disk space is tight on this Mac (about 4 GB free): the iOS
+  simulator (about 9 GB) and the phone's DeviceSupport folder (12 GB) are both needed, so don't delete them.
+
+## iPhone player (`ios/BounceboxPlayer/`)
+- XcodeGen: `project.yml` is the source of truth; the `.xcodeproj` and `Generated/Info.plist` are gitignored.
+- Only Apple frameworks, no packages, no networking until P3, no permissions beyond background audio. The owner
+  is wary of security: keep it that way, and keep the README's "Verify it yourself" checks passing.
+- `Resources/test.m4a` (the owner's song) and `Config/Local.xcconfig` (Team ID, bundle ID) are gitignored.
+- All seeks go through `Skip.target`, so nothing can seek below 0 or past the end.
+
 ## Layout
 - `main.go`: flags, config, first-run baseline, signal handling, wiring, and the poll loop: scan, then
   `Pipeline.Work` on the queue. It calls `RetryNow` at startup and after a poll gap longer than interval + 1 min
