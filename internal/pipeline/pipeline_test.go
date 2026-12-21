@@ -522,8 +522,8 @@ func TestRebounceSameVersionReplacesEntry(t *testing.T) {
 	if len(vs) != 1 || vs[0].Key != second[0] {
 		t.Errorf("versions = %+v", vs)
 	}
-	if !strings.Contains(h.logs.String(), "old object "+first[0]) {
-		t.Errorf("logs = %s", h.logs.String())
+	if s := h.songs(); len(s) != 1 || s[0] != second[0] {
+		t.Errorf("songs = %v, want only the re-bounce", s)
 	}
 }
 
@@ -750,5 +750,180 @@ func TestHumanDuration(t *testing.T) {
 		if got := humanDuration(d); got != want {
 			t.Errorf("humanDuration(%s) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// versions lists a catalog track's version numbers.
+func versions(tr catalog.Track) string {
+	var out []string
+	for _, v := range tr.Versions {
+		out = append(out, v.Version)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestNewVersionDeletesTheOldOne(t *testing.T) {
+	h := newHarness(t)
+	h.p.LinkExpiry = 15 * time.Minute
+	h.bounce("111 nova kite - PAPER MOON - v1.4 12-17-26.wav")
+	h.bounce("111 nova kite - PAPER MOON - no vox - v1.0 12-17-26.wav")
+	h.bounce("____GLASSWING - MOTH QUEEN v1.2 12-07-26.wav")
+	first := h.work()
+	if len(first) != 3 {
+		t.Fatalf("delivered = %v", first)
+	}
+	h.now = h.now.Add(time.Hour)
+	h.bounce("111 nova kite - PAPER MOON - v1.5 12-18-26.wav")
+	next := h.work()
+
+	// Out of the catalog at once; the file stays while its link works.
+	for _, tr := range h.published().Tracks {
+		if len(tr.Versions) != 1 || tr.Title == "PAPER MOON" && tr.Variant == nil && tr.Versions[0].Version != "1.5" {
+			t.Errorf("%s: versions = %s", tr.Title, versions(tr))
+		}
+	}
+	h.now = h.now.Add(15*time.Minute - time.Second)
+	h.work()
+	if s := h.songs(); len(s) != 4 {
+		t.Fatalf("songs = %v; deleted before the link expired", s)
+	}
+	h.now = h.now.Add(time.Second)
+	h.work()
+	want := map[string]bool{first[1]: true, first[2]: true, next[0]: true}
+	if s := h.songs(); len(s) != 3 || !want[s[0]] || !want[s[1]] || !want[s[2]] {
+		t.Errorf("songs = %v, want %v", s, want)
+	}
+	if !strings.Contains(h.logs.String(), "deleted old version "+first[0]) {
+		t.Errorf("logs = %s", h.logs.String())
+	}
+}
+
+func TestLateOldVersionDeletesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.bounce("111 nova kite - PAPER MOON - v1.4 12-17-26.wav")
+	h.work()
+	h.bounce("111 nova kite - PAPER MOON - v1.2 12-18-26.wav")
+	h.work()
+	h.work()
+	if v := versions(h.published().Tracks[0]); v != "1.4 1.2" || len(h.songs()) != 2 {
+		t.Fatalf("versions = %s, songs = %v", v, h.songs())
+	}
+	// The next newest one replaces both.
+	h.bounce("111 nova kite - PAPER MOON - v1.5 12-19-26.wav")
+	h.work()
+	if v := versions(h.published().Tracks[0]); v != "1.5" || len(h.songs()) != 1 {
+		t.Errorf("versions = %s, songs = %v", v, h.songs())
+	}
+}
+
+func TestFailedUploadLeavesTheOldVersion(t *testing.T) {
+	h := newHarness(t)
+	h.bounce("111 nova kite - PAPER MOON - v1.4 12-17-26.wav")
+	old := h.work()
+	h.store.Fail = failKeys("songs/", errors.New("network down"))
+	h.bounce("111 nova kite - PAPER MOON - v1.5 12-18-26.wav")
+	h.work()
+	if s := h.songs(); len(s) != 1 || s[0] != old[0] || h.published().Tracks[0].Versions[0].Key != old[0] {
+		t.Errorf("songs = %v, want %v", s, old)
+	}
+	if keys, err := h.db.ToDelete(h.now.Add(time.Hour)); err != nil || len(keys) != 0 {
+		t.Errorf("queued for deletion: %v, %v", keys, err)
+	}
+}
+
+// The phone still reads the old catalog, so the old song must stay.
+func TestNothingDeletedUntilTheCatalogIsPublished(t *testing.T) {
+	h := newHarness(t)
+	h.bounce("111 nova kite - PAPER MOON - v1.4 12-17-26.wav")
+	old := h.work()
+	h.store.Fail = failKeys(CatalogKey, errors.New("network down"))
+	h.bounce("111 nova kite - PAPER MOON - v1.5 12-18-26.wav")
+	h.work()
+	if h.published().Tracks[0].Versions[0].Key != old[0] || len(h.songs()) != 2 {
+		t.Fatalf("songs = %v", h.songs())
+	}
+	h.store.Fail = nil
+	h.now = h.now.Add(time.Minute)
+	h.restart() // the queue is in the database
+	got := h.work()
+	if s := h.songs(); len(got) != 1 || len(s) != 1 || s[0] != got[0] {
+		t.Errorf("delivered = %v, songs = %v", got, s)
+	}
+}
+
+func TestDeleteFailureIsRetriedWithoutHoldingUpBounces(t *testing.T) {
+	h := newHarness(t)
+	h.bounce("111 nova kite - PAPER MOON - v1.4 12-17-26.wav")
+	old := h.work()
+	h.store.Fail = failKeys(old[0], errors.New("AccessDenied"))
+	k := h.bounce("111 nova kite - PAPER MOON - v1.5 12-18-26.wav")
+	if got := h.work(); len(got) != 1 || h.job(k).Status != state.Done {
+		t.Fatalf("delivered = %v, job = %+v", got, h.job(k))
+	}
+	h.work() // backing off: no second attempt yet
+	if n := strings.Count(h.logs.String(), "deleting old versions: AccessDenied (attempt"); n != 1 {
+		t.Errorf("%d attempts logged: %s", n, h.logs.String())
+	}
+	h.store.Fail = nil
+	h.now = h.now.Add(30 * time.Second)
+	h.work()
+	if s := h.songs(); len(s) != 1 || s[0] == old[0] {
+		t.Errorf("songs = %v", s)
+	}
+}
+
+// A crash after queueing the deletion but before the catalog was saved: the
+// old song is still the current one.
+func TestQueuedSongStillInUseIsKept(t *testing.T) {
+	h := newHarness(t)
+	h.bounce("111 nova kite - PAPER MOON - v1.4 12-17-26.wav")
+	old := h.work()
+	if err := h.db.DeleteLater([]string{old[0], CatalogKey, "songs/../catalog.json"}, h.now); err != nil {
+		t.Fatal(err)
+	}
+	h.work()
+	if s := h.songs(); len(s) != 1 || len(h.store.Keys()) != 2 {
+		t.Errorf("keys = %v", h.store.Keys())
+	}
+	if keys, _ := h.db.ToDelete(h.now); len(keys) != 0 {
+		t.Errorf("still queued: %v", keys)
+	}
+}
+
+func TestNothingDeletedIfTheCatalogCantBeSaved(t *testing.T) {
+	h := newHarness(t)
+	h.bounce("111 nova kite - PAPER MOON - v1.4 12-17-26.wav")
+	old := h.work()
+	blocker := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(blocker, nil, 0o644)
+	h.p.CatalogPath = filepath.Join(blocker, "catalog.json")
+	h.bounce("111 nova kite - PAPER MOON - v1.5 12-18-26.wav")
+	h.work()
+	if _, ok := h.store.Objects[old[0]]; !ok {
+		t.Fatal("deleted while the published catalog still pointed at it")
+	}
+	h.p.CatalogPath = h.catPath
+	h.restart()
+	if got := h.work(); len(got) != 1 || len(h.songs()) != 1 || h.songs()[0] != got[0] {
+		t.Errorf("delivered = %v, songs = %v", got, h.songs())
+	}
+}
+
+func TestNoNotificationForAReplacedVersion(t *testing.T) {
+	h := newHarness(t)
+	n := h.withNotifier()
+	n.err = errors.New("ntfy down")
+	k := h.bounce("111 nova kite - PAPER MOON - v1.4 12-17-26.wav")
+	h.work()
+	n.err = nil
+	h.bounce("111 nova kite - PAPER MOON - v1.5 12-18-26.wav")
+	h.work()
+	h.now = h.now.Add(time.Hour)
+	h.work()
+	if len(n.sent) != 1 || !strings.HasSuffix(n.sent[0].Title, "v1.5") {
+		t.Errorf("sent = %+v, want only v1.5", n.sent)
+	}
+	if j := h.job(k); j.Status != state.Done {
+		t.Errorf("job = %+v", j)
 	}
 }

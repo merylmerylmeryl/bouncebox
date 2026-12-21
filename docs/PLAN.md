@@ -203,7 +203,7 @@ Downloads start on their own, with these guards:
 - **✅ Night 6: state + retry queue.** `state.db` (SQLite) replaces `seen.json`. Bounces are queued when they're marked seen, every step is saved, and failures retry with backoff (30s → 1h cap, never dropped). A restart or wake retries at once. The S3 key is saved before the upload, so retries can't orphan objects.
 - **Night 7: run and harden.** launchd plist, log file, sleep and Wi-Fi tests (including the wake retry), check that launchd can read the Music folder. _Plist, install script and log done; launchd reads `~/Music` with no prompt (Dec 19). Manual tests: `docs/running.md`._
 
-**Mac follow-up:** old-version cleanup in S3 (delete after the new version is uploaded and cataloged; policy gets DeleteObject).
+**Mac follow-up:** old-version cleanup in S3 (delete after the new version is uploaded and cataloged; policy gets DeleteObject). _(Dec 21: live, with the permission added; the first real deletion is queued but not confirmed yet. Old files are kept until their notification link expires. A late bounce of an older version number deletes nothing, and tracks with leftover old versions are cleaned up at their next bounce.)_
 
 **iPhone player** (free Apple ID; reinstall every 7 days)
 - **✅ P1: play one file.** _(Dec 20: runs on the phone; plays when locked; lock-screen ±5 works.)_ Xcode project; play a bundled m4a; play/pause, scrubber, −5/+5; background audio; lock-screen controls. Proves the hardest iOS parts first.
@@ -231,7 +231,7 @@ Downloads start on their own, with these guards:
 - [x] Half-finished or wrong-size download never appears as a track _(P3, Dec 20: unit-tested)_
 - [x] Catalog that drops most tracks is ignored, with a warning; nothing deleted _(P3, Dec 20: unit-tested)_
 - [ ] Cellular off by default: no downloads until on Wi-Fi
-- [ ] Old version deleted from S3 only after the new upload and catalog both succeed; failed upload leaves the old one in place
+- [ ] Old version deleted from S3 only after the new upload and catalog both succeed; failed upload leaves the old one in place _(Dec 21: unit-tested; to confirm on the real bucket)_
 - [x] No-vox version does not replace the full mix _(P4, Dec 21: unit-tested)_
 - [ ] Phone offline (airplane mode) → downloaded songs still play
 - [x] Locked phone keeps playing in the player app; lock-screen controls work _(P1, Dec 20)_

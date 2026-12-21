@@ -51,7 +51,7 @@ aws login     # browser sign-in; gives the CLI short-lived admin credentials
 scripts/aws-setup.sh bouncebox-songs-$(openssl rand -hex 4) us-east-1
 ```
 This creates a private, encrypted bucket and two least-privilege IAM users. The Mac's user can only write songs
-and the catalog, and can't delete anything. The phone's user is read-only. The Mac keys go into the `[bouncebox]`
+and the catalog, and delete songs a newer version replaced. The phone's user is read-only. The Mac keys go into the `[bouncebox]`
 profile in `~/.aws/credentials`, and the script prints the `s3:` block for your config. Re-running it is safe.
 Details and the exact policies: [docs/aws-setup.md](docs/aws-setup.md).
 
@@ -212,9 +212,13 @@ that first attempt.
 daemon rebuilds from the S3 copy. If it can't read that, it refuses to start rather than publish an empty catalog.
 Catalog writes are a single S3 PUT, so the phone always sees a whole old or whole new catalog, never half of one.
 
+**Delete last, and check first.** S3 keeps only each track's newest version. A replaced song is queued for deletion
+before the catalog forgets it, and deleted once its last tap-to-play link has expired. Right before that, the daemon
+re-reads the published catalog and skips anything it still lists. Bouncing an older version number deletes nothing newer.
+
 **Privacy and security by default.**
 - The bucket is private, with Block Public Access and SSE encryption. IAM users are least-privilege: the Mac
-  can't delete, and the phone is read-only.
+  can delete songs but not the catalog, and the phone is read-only.
 - S3 keys are random, because the key appears in every presigned URL. Links expire in 15 minutes.
 - The ntfy topic is sent in the JSON body, so it never appears in a URL or an error message.
 - With `hide_names: true`, notifications carry no song names, and a test enforces that.

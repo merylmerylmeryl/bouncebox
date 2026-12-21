@@ -32,6 +32,8 @@ type Store interface {
 	Put(ctx context.Context, key string, data []byte, contentType string) error
 	// Get returns an object, or ErrNotFound.
 	Get(ctx context.Context, key string) ([]byte, error)
+	// Delete removes an object for good. Deleting a missing one succeeds.
+	Delete(ctx context.Context, key string) error
 	// Presign returns a URL that downloads key without credentials until
 	// ttl passes. It doesn't contact S3.
 	Presign(ctx context.Context, key string, ttl time.Duration) (string, error)
@@ -144,6 +146,13 @@ func (s *S3) Get(ctx context.Context, key string) ([]byte, error) {
 	return io.ReadAll(out.Body)
 }
 
+func (s *S3) Delete(ctx context.Context, key string) error {
+	if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &key}); err != nil {
+		return fmt.Errorf("store: delete %s: %w", key, err)
+	}
+	return nil
+}
+
 func (s *S3) Presign(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	req, err := s3.NewPresignClient(s.client).PresignGetObject(ctx,
 		&s3.GetObjectInput{Bucket: &s.bucket, Key: &key}, s3.WithPresignExpires(ttl))
@@ -157,8 +166,8 @@ func (s *S3) Presign(ctx context.Context, key string, ttl time.Duration) (string
 type Mem struct {
 	mu      sync.Mutex
 	Objects map[string]MemObject
-	// Fail, if set, is returned by every Put/PutFile whose key it returns
-	// true for.
+	// Fail, if set, can fail a Put, PutFile or Delete by returning an error
+	// for its key.
 	Fail func(key string) error
 }
 
@@ -197,6 +206,18 @@ func (m *Mem) Get(_ context.Context, key string) ([]byte, error) {
 		return nil, ErrNotFound
 	}
 	return append([]byte(nil), o.Data...), nil
+}
+
+func (m *Mem) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Fail != nil {
+		if err := m.Fail(key); err != nil {
+			return err
+		}
+	}
+	delete(m.Objects, key)
+	return nil
 }
 
 func (m *Mem) Presign(_ context.Context, key string, ttl time.Duration) (string, error) {

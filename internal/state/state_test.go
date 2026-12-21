@@ -239,3 +239,25 @@ func TestNotADatabase(t *testing.T) {
 		t.Fatal("opened a JSON file as the state database")
 	}
 }
+
+func TestDeletionsPersistUntilDone(t *testing.T) {
+	path := dbPath(t)
+	db := open(t, path)
+	if err := db.DeleteLater([]string{"songs/b", "songs/a"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteLater([]string{"songs/a"}, t0.Add(time.Hour)); err != nil { // keeps its time
+		t.Fatal(err)
+	}
+	db.Close()
+	db = open(t, path)
+	if keys, err := db.ToDelete(t0.Add(-time.Second)); err != nil || len(keys) != 0 {
+		t.Fatalf("due early: %v, %v", keys, err)
+	}
+	if err := db.DeletionDone("songs/b"); err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := db.ToDelete(t0); err != nil || len(keys) != 1 || keys[0] != "songs/a" {
+		t.Errorf("ToDelete = %v, %v", keys, err)
+	}
+}

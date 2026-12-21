@@ -47,7 +47,9 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - **iPhone player P4 (delete replaced files): done, confirmed on the phone (Dec 21).** A real new version replaced the old one, and the
   old file was gone from the player and the Files app. 74 unit and 4 UI tests pass, and so do the README's 6 checks on a Release build.
   The hourly check for new songs is unit-tested only. Files replaced before P4 weren't recorded, so they stay on the phone.
-  Next: the Mac follow-up in the plan (delete old versions from S3).
+- **S3 cleanup (delete replaced songs): live since Dec 21.** The Mac user has `s3:DeleteObject` on `songs/*` only, and the new daemon
+  is installed. A real new version dropped the two older ones from the catalog and queued their files. Still to confirm: that they're gone
+  from the real bucket once their links expire.
 
 ## iPhone player (`ios/BounceboxPlayer/`)
 - XcodeGen: `project.yml` is the source of truth; the `.xcodeproj` and `Generated/Info.plist` are gitignored.
@@ -90,6 +92,9 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   step is safe to repeat, because a crash can land between its effect and its save. Names are re-parsed at each
   step rather than stored. A file that changed or vanished before upload becomes `gone` (a re-bounce is its own
   job). Unparseable names go to the catalog's `unsorted` list. `Message()` builds the notification text.
+- **Deleting from S3** (`deleteReplaced` in the pipeline) runs after the jobs, with its own backoff, so it never holds up a bounce.
+  `Catalog.Superseded` picks the old versions, `addToCatalog` queues their keys (the `deletions` table) before saving the catalog, and
+  they're deleted once `LinkExpiry` has passed. Never delete a key that the local catalog or the one just read from S3 still lists.
 - `internal/notify/`: ntfy client. It uses the JSON API (posted to the server root), so non-ASCII titles work and
   the topic never appears in a URL or error message.
 - `internal/catalog/`: catalog.json model (format in `docs/PLAN.md`). The local file is the source of truth.

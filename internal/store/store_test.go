@@ -21,6 +21,8 @@ type fakeS3 struct {
 	objects map[string][]byte
 	headers map[string]http.Header
 	authz   []string
+
+	denyDelete bool
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +52,14 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Write(body)
+	case r.Method == http.MethodDelete && key != "":
+		if f.denyDelete {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `<Error><Code>AccessDenied</Code></Error>`)
+			return
+		}
+		delete(f.objects, key)
+		w.WriteHeader(http.StatusNoContent) // also for a missing key, like S3
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
@@ -139,6 +149,24 @@ func TestS3GetMissingIsNotFound(t *testing.T) {
 	_, s := newFake(t)
 	if _, err := s.Get(context.Background(), "catalog.json"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestS3Delete(t *testing.T) {
+	f, s := newFake(t)
+	ctx := context.Background()
+	f.objects["songs/a.m4a"], f.objects["songs/b.m4a"] = []byte("a"), []byte("b")
+	for i := 0; i < 2; i++ { // the second time it's already gone
+		if err := s.Delete(ctx, "songs/a.m4a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.objects) != 1 || f.objects["songs/b.m4a"] == nil {
+		t.Errorf("objects = %v, want only b", f.objects)
+	}
+	f.denyDelete = true
+	if err := s.Delete(ctx, "songs/b.m4a"); err == nil || !strings.Contains(err.Error(), "AccessDenied") {
+		t.Errorf("err = %v, want AccessDenied", err)
 	}
 }
 

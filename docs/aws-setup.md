@@ -28,8 +28,8 @@ an access key for a user that doesn't have one yet.
 
 **Bucket:**
 - Block Public Access is fully on, so nothing in it is ever public. The phone signs its requests.
-- SSE-S3 encryption, ACLs disabled, no versioning.
-- **No lifecycle rules.** The phone's library depends on old versions staying in the bucket.
+- SSE-S3 encryption (uploads with customer-provided keys, SSE-C, are blocked), ACLs disabled, no versioning.
+- **No lifecycle rules.** The phone's library depends on the songs staying in the bucket, however old they are.
 
 **`bouncebox-mac`:** keys are saved to the `[bouncebox]` profile in `~/.aws/credentials` (mode 600). Its inline policy is `bouncebox-mac`:
 
@@ -40,6 +40,8 @@ an access key for a user that doesn't have one yet.
     {"Sid": "SongsAndCatalog", "Effect": "Allow",
      "Action": ["s3:PutObject", "s3:GetObject"],
      "Resource": ["arn:aws:s3:::BUCKET/songs/*", "arn:aws:s3:::BUCKET/catalog.json"]},
+    {"Sid": "DeleteReplacedSongs", "Effect": "Allow",
+     "Action": "s3:DeleteObject", "Resource": "arn:aws:s3:::BUCKET/songs/*"},
     {"Sid": "CheckBucket", "Effect": "Allow",
      "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKET"}
   ]
@@ -50,7 +52,11 @@ an access key for a user that doesn't have one yet.
   It also lets night 5 presign song URLs.
 - `ListBucket` is what the startup check (`HeadBucket`) needs. It also makes a missing key return
   "not found" instead of "access denied".
-- There's no `DeleteObject`: the daemon never deletes anything.
+- `DeleteObject` covers songs only, not `catalog.json`. The daemon uses it once a newer version of a track is uploaded
+  and the published catalog no longer lists the old one. The bucket has no versioning, so a deleted song is gone
+  from S3 for good; the original bounce stays on the Mac. If you set up the bucket before Dec 21, re-run the
+  script to add this permission. Without it, everything else still works, and the log says
+  `deleting old versions: … AccessDenied`.
 
 **`bouncebox-phone`:** keys are printed once. Save them in your password manager. They go into the app's settings in
 step P3 (stored in the iOS Keychain), never on the Mac. Its inline policy is `bouncebox-phone`:
@@ -78,7 +84,7 @@ step P3 (stored in the iOS Keychain), never on the Mac. Its inline policy is `bo
 
 ```
 catalog.json             # every track and version; song names live here (private bucket only)
-songs/<32 hex>.m4a       # one object per uploaded version; random keys, no names
+songs/<32 hex>.m4a       # the newest version of each track; random keys, no names
 ```
 
 Each bounce is about 5 MB, so storage costs a few cents a month.

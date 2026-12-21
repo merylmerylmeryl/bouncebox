@@ -62,9 +62,71 @@ func TrackID(artist, title, variant string) string {
 
 func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
+// Superseded returns the versions that adding v makes obsolete, without
+// changing anything: every other version of the track if v is its newest. If
+// v is older than one already there, only an entry with v's own number is
+// obsolete, so a late bounce of an old version never costs the newest one.
+func (c *Catalog) Superseded(artist, title, variant string, v Version) []Version {
+	id := TrackID(artist, title, variant)
+	for _, t := range c.Tracks {
+		if t.ID != id {
+			continue
+		}
+		var same, others []Version
+		newest := true
+		for _, o := range t.Versions {
+			switch {
+			case o.Key == v.Key: // v itself: the step is being repeated
+			case o.Version == v.Version:
+				same = append(same, o)
+			default:
+				others = append(others, o)
+				newest = newest && newer(v, o)
+			}
+		}
+		if newest {
+			return append(same, others...)
+		}
+		return same
+	}
+	return nil
+}
+
+// Drop removes the versions with these S3 keys. It never removes a track's
+// last version.
+func (c *Catalog) Drop(old []Version) {
+	drop := make(map[string]bool)
+	for _, v := range old {
+		drop[v.Key] = true
+	}
+	for i := range c.Tracks {
+		var kept []Version
+		for _, v := range c.Tracks[i].Versions {
+			if !drop[v.Key] {
+				kept = append(kept, v)
+			}
+		}
+		if len(kept) > 0 {
+			c.Tracks[i].Versions = kept
+		}
+	}
+}
+
+// HasKey reports whether any version points at this S3 key.
+func (c *Catalog) HasKey(key string) bool {
+	for _, t := range c.Tracks {
+		for _, v := range t.Versions {
+			if v.Key == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // AddVersion adds v to its track, creating the track if needed. A version
 // with the same number replaces the old entry (a re-bounce of v3.2 over
-// v3.2), and the old entry is returned so the caller can log its key.
+// v3.2), and the old entry is returned.
 func (c *Catalog) AddVersion(artist, title, variant string, v Version) (replaced *Version) {
 	id := TrackID(artist, title, variant)
 	var t *Track

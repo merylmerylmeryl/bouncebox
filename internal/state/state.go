@@ -81,6 +81,10 @@ CREATE TABLE IF NOT EXISTS bounces (
 	updated    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bounces_queue ON bounces (status, next_try);
+CREATE TABLE IF NOT EXISTS deletions ( -- replaced songs to delete from S3
+	s3_key TEXT PRIMARY KEY,
+	due    TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 PRAGMA user_version = 1;
 `
@@ -304,6 +308,43 @@ func (s *DB) RetryNow() (int, error) {
 	}
 	n, err := res.RowsAffected()
 	return int(n), err
+}
+
+// DeleteLater queues replaced songs for deletion from S3 once due. A key
+// that's already queued keeps its time.
+func (s *DB) DeleteLater(s3Keys []string, due time.Time) error {
+	return s.tx(func(tx *sql.Tx) error {
+		for _, k := range s3Keys {
+			if _, err := tx.Exec("INSERT OR IGNORE INTO deletions (s3_key, due) VALUES (?, ?)", k, fmtTime(due)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ToDelete returns the S3 keys whose deletion is due, oldest first.
+func (s *DB) ToDelete(now time.Time) ([]string, error) {
+	rows, err := s.db.Query("SELECT s3_key FROM deletions WHERE due <= ? ORDER BY due, s3_key", fmtTime(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	return keys, rows.Err()
+}
+
+// DeletionDone takes a key off the deletion queue.
+func (s *DB) DeletionDone(s3Key string) error {
+	_, err := s.db.Exec("DELETE FROM deletions WHERE s3_key = ?", s3Key)
+	return err
 }
 
 // Fixed width, so stored times sort as strings; SQLite's date functions

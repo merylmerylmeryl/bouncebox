@@ -1,7 +1,8 @@
 // Package pipeline takes queued bounces through their steps: parse the
 // name, convert, upload under a random key, add to the catalog, publish the
 // catalog and notify the phone. Progress is saved after every step, so a
-// failure or crash resumes where it stopped.
+// failure or crash resumes where it stopped. Songs that a newer version
+// replaced are deleted from S3 afterwards.
 package pipeline
 
 import (
@@ -14,6 +15,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"bouncebox/internal/catalog"
@@ -52,12 +54,21 @@ type Pipeline struct {
 	// Swapped out in tests.
 	Now   func() time.Time
 	NewID func() string // 32 random hex chars
+
+	// Failures in a row to delete replaced songs, and when to try again.
+	// Not saved: a restart retries right away.
+	deleteAttempts int
+	deleteNext     time.Time
 }
 
 // Queue is the persistent job list (state.DB).
 type Queue interface {
 	Due(now time.Time) ([]state.Job, error)
 	Save(j *state.Job) error
+
+	DeleteLater(s3Keys []string, due time.Time) error
+	ToDelete(now time.Time) ([]string, error)
+	DeletionDone(s3Key string) error
 }
 
 // AttemptTimeout bounds one try at a job, so a hung connection can't stall
@@ -77,7 +88,8 @@ func Backoff(n int) time.Duration {
 
 // Work takes every due job as far as it can go, saving after each step.
 // A failed job is saved with its error and a backoff and tried again by a
-// later call. It returns the jobs that finished with an upload.
+// later call. Then it deletes replaced songs that are due. It returns the
+// jobs that finished with an upload.
 func (p *Pipeline) Work(ctx context.Context, q Queue) (delivered []state.Job) {
 	jobs, err := q.Due(p.now())
 	if err != nil {
@@ -107,7 +119,79 @@ func (p *Pipeline) Work(ctx context.Context, q Queue) (delivered []state.Job) {
 			delivered = append(delivered, *j)
 		}
 	}
+	p.deleteReplaced(ctx, q)
 	return delivered
+}
+
+// deleteReplaced deletes the replaced songs that are due. It's separate from
+// the jobs: a failure here never holds up a bounce.
+func (p *Pipeline) deleteReplaced(ctx context.Context, q Queue) {
+	if p.Store == nil || p.now().Before(p.deleteNext) {
+		return
+	}
+	keys, err := q.ToDelete(p.now())
+	if err != nil {
+		p.Log.Printf("state: %v", err)
+		return
+	}
+	if len(keys) == 0 {
+		return
+	}
+	actx, cancel := context.WithTimeout(ctx, AttemptTimeout)
+	defer cancel()
+	err = p.deleteSongs(actx, q, keys)
+	if ctx.Err() != nil {
+		return // shutting down; they're still queued
+	}
+	if err != nil {
+		p.deleteAttempts++
+		wait := Backoff(p.deleteAttempts)
+		p.deleteNext = p.now().Add(wait)
+		p.Log.Printf("deleting old versions: %v (attempt %d, retrying in %s)", err, p.deleteAttempts, wait)
+		return
+	}
+	p.deleteAttempts, p.deleteNext = 0, time.Time{}
+}
+
+// deletable is the only kind of key that's ever deleted.
+var deletable = regexp.MustCompile(`^songs/[0-9a-f]{32}\.(m4a|mp3)$`)
+
+// deleteSongs deletes keys, but only those that neither the local catalog nor
+// the one in S3 points at. It reads the one in S3 rather than trusting that
+// it was published, so the phone is never sent to a file that's gone.
+func (p *Pipeline) deleteSongs(ctx context.Context, q Queue, keys []string) error {
+	data, err := p.Store.Get(ctx, CatalogKey)
+	if err != nil {
+		return fmt.Errorf("read the published catalog: %w", err)
+	}
+	published, err := catalog.Unmarshal(data)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, key := range keys {
+		switch {
+		case !deletable.MatchString(key):
+			p.Log.Printf("not deleting %q: it isn't a song", key)
+		case p.Catalog.HasKey(key):
+			// Queued, but the catalog change was lost in a crash. The job
+			// repeats that step and queues it again.
+			p.Log.Printf("not deleting %s: it's still in use", key)
+		case published.HasKey(key):
+			errs = append(errs, fmt.Errorf("%s is still in the published catalog", key))
+			continue
+		default:
+			if err := p.Store.Delete(ctx, key); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			p.Log.Printf("deleted old version %s from S3", key)
+		}
+		if err := q.DeletionDone(key); err != nil {
+			errs = append(errs, fmt.Errorf("state: %w", err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // advance runs steps until the job is finished or a step fails. Every step
@@ -120,7 +204,7 @@ func (p *Pipeline) advance(ctx context.Context, q Queue, j *state.Job) error {
 		case state.Pending:
 			err = p.upload(ctx, q, j)
 		case state.Uploaded:
-			err = p.addToCatalog(j)
+			err = p.addToCatalog(q, j)
 		case state.Cataloged:
 			err = p.deliver(ctx, j)
 		}
@@ -223,9 +307,10 @@ func changedSince(k watch.Key) (bool, error) {
 	return fi.Size() != k.Size || fi.ModTime().UnixNano() != k.ModTime, nil
 }
 
-// addToCatalog adds the uploaded version to the catalog and saves it
-// locally. Repeating it replaces the entry with an identical one.
-func (p *Pipeline) addToCatalog(j *state.Job) error {
+// addToCatalog adds the uploaded version to the catalog, drops the versions
+// it replaces, and saves the catalog locally. Repeating it replaces the entry
+// with an identical one.
+func (p *Pipeline) addToCatalog(q Queue, j *state.Job) error {
 	name := filepath.Base(j.Key.Path)
 	r, err := p.parse(name)
 	if err != nil {
@@ -244,12 +329,26 @@ func (p *Pipeline) addToCatalog(j *state.Job) error {
 		d := r.Date.Format("2006-01-02")
 		v.Date = &d
 	}
-	if old := p.Catalog.AddVersion(r.Artist, r.Title, r.Variant, v); old != nil && old.Key != j.S3Key {
-		p.Log.Printf("replaced %s / %s v%s (old object %s stays in the bucket)", r.Artist, displayTitle(r), r.Version, old.Key)
+	// Queued before the catalog forgets them, so a crash can't orphan them.
+	// They're kept until the last link sent for them has expired.
+	old := p.Catalog.Superseded(r.Artist, r.Title, r.Variant, v)
+	if len(old) > 0 {
+		var keys []string
+		for _, o := range old {
+			keys = append(keys, o.Key)
+		}
+		if err := q.DeleteLater(keys, p.now().Add(p.LinkExpiry)); err != nil {
+			return fmt.Errorf("state: %w", err)
+		}
 	}
+	p.Catalog.AddVersion(r.Artist, r.Title, r.Variant, v)
+	p.Catalog.Drop(old)
 	p.Catalog.Updated = p.now()
 	if err := p.saveCatalog(); err != nil {
 		return err
+	}
+	for _, o := range old {
+		p.Log.Printf("replaced %s / %s v%s with v%s (%s will be deleted from S3)", r.Artist, displayTitle(r), o.Version, r.Version, o.Key)
 	}
 	j.Status = state.Cataloged
 	return nil
@@ -266,6 +365,12 @@ func (p *Pipeline) deliver(ctx context.Context, j *state.Job) error {
 		} else {
 			j.Published = true
 		}
+	}
+	if !j.Notified && j.S3Key != "" && !p.Catalog.HasKey(j.S3Key) {
+		// A newer version arrived while this notification was failing. Its
+		// song is about to be deleted, and the newer one sends its own.
+		p.Log.Printf("not notifying about %s: a newer version replaced it", filepath.Base(j.Key.Path))
+		j.Notified = true
 	}
 	if !j.Notified && j.S3Key != "" { // unsorted bounces have nothing to play
 		r, err := p.parse(filepath.Base(j.Key.Path))

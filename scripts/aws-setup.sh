@@ -33,8 +33,9 @@ fi
 aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws s3api put-bucket-encryption --bucket "$BUCKET" --server-side-encryption-configuration \
-  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
-echo "public access blocked, SSE-S3 on, no lifecycle rules"
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"},
+    "BlockedEncryptionTypes":{"EncryptionType":["SSE-C"]}}]}'
+echo "public access blocked, SSE-S3 on, SSE-C blocked, no lifecycle rules"
 
 objects="\"arn:aws:s3:::$BUCKET/songs/*\", \"arn:aws:s3:::$BUCKET/catalog.json\""
 
@@ -54,6 +55,8 @@ aws iam put-user-policy --user-name "$MAC_USER" --policy-name bouncebox-mac --po
   \"Statement\": [
     {\"Sid\": \"SongsAndCatalog\", \"Effect\": \"Allow\",
      \"Action\": [\"s3:PutObject\", \"s3:GetObject\"], \"Resource\": [$objects]},
+    {\"Sid\": \"DeleteReplacedSongs\", \"Effect\": \"Allow\",
+     \"Action\": \"s3:DeleteObject\", \"Resource\": \"arn:aws:s3:::$BUCKET/songs/*\"},
     {\"Sid\": \"CheckBucket\", \"Effect\": \"Allow\",
      \"Action\": \"s3:ListBucket\", \"Resource\": \"arn:aws:s3:::$BUCKET\"}
   ]
