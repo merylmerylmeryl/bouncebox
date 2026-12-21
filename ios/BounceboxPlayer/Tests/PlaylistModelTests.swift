@@ -74,8 +74,38 @@ struct PlaylistModelTests {
         #expect(playlist.current?.newest?.version == "1.0")
         #expect(playlist.tracks.first?.newest?.version == "2.0")
         #expect(playlist.newCount == 1)
+        playlist.player.pause()
+        playlist.player.play() // still 1.0, so 2.0 hasn't been played
+        #expect(playlist.newCount == 1)
 
         playlist.playFromTop()
         #expect(playlist.current?.newest?.version == "2.0")
+        #expect(playlist.newCount == 0)
+    }
+
+    @Test func aSongStopsBeingNewOncePlayed() throws {
+        let song = try TestAudio.silence(seconds: 30)
+        let playlist = PlaylistModel(defaults: defaults) { _ in song }
+        defer { playlist.player.pause() }
+        func isNew() -> [String: Bool] {
+            Dictionary(uniqueKeysWithValues: playlist.tracks.map { ($0.id, playlist.isNew($0)) })
+        }
+        let tracks = [track("a", added: 2), track("b", added: 1)]
+        playlist.update(tracks: tracks, newVersionIDs: ["a-1.0", "b-1.0"])
+        playlist.next() // in the player, but not started
+        #expect(playlist.current?.id == "b")
+        #expect(isNew() == ["a": true, "b": true])
+
+        playlist.player.play() // as the play button and the lock screen do
+        #expect(isNew() == ["a": true, "b": false])
+        playlist.update(tracks: tracks, newVersionIDs: ["a-1.0", "b-1.0"]) // a sync
+        #expect(isNew() == ["a": true, "b": false])
+
+        playlist.previous() // keeps playing
+        #expect(playlist.newCount == 0)
+
+        let newer = [track("a", added: 2), track("b", version: "1.1", added: 3)]
+        playlist.update(tracks: newer, newVersionIDs: ["a-1.0", "b-1.0", "b-1.1"])
+        #expect(isNew() == ["a": false, "b": true])
     }
 }

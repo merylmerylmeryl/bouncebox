@@ -35,13 +35,15 @@ Do these with the daemon installed, `tail -f` on the log, and the state query fr
    `scripts/launchd.sh install`. Expect `new:` → `uploaded` → `notified` → `ready:` within about 20s of starting.
 2. **Wi-Fi off.** Turn Wi-Fi off, then bounce. Expect `… (attempt 1, retrying in 30s)`, then 1m, 2m, …
    Turn Wi-Fi on. The next retry finishes it. There's no network-change trigger, so this can take up to
-   5 minutes (the longest wait between tries). _(Dec 19: a real outage was retried and delivered.)_
+   5 minutes (the longest wait between tries). _(Dec 19: a real outage was retried and delivered. Passed Dec 21: two failed tries, then delivered.)_
 3. **Sleep with a queued bounce.** Wi-Fi off, bounce, wait for one failed attempt, Wi-Fi on, then sleep the
    Mac for more than 2 minutes. On wake, expect `woke after …: retrying 1 bounce now`.
    That first retry may fail because Wi-Fi hasn't reconnected yet. The wake also starts the backoff over, so the
    next try comes 30s later, not after the backoff it had already built up.
+   _(Dec 21: skipped by choice. The bounce went out before the Mac slept, so the wake retry is still unseen.)_
 4. **Sleep mid-upload.** Hard to time by hand, since an upload takes about a second. Test 3 covers the same
    recovery path. The S3 key is saved before the upload, so a cut-off upload is retried to the same key.
 5. **Reboot with a pending item.** Wi-Fi off, bounce, wait for a failed attempt, reboot. After login, expect
-   `retry queue: 1 bounce left from the last run`, and delivery once Wi-Fi is up.
+   `retry queue: 1 bounce left from the last run`, and delivery once Wi-Fi is up. _(Passed Dec 21: delivered about 35s after
+   the daemon started, though S3 was unreachable at first.)_
 6. **Crash recovery.** `kill -9` the pid from `status`. launchd restarts it, and the queue carries on.

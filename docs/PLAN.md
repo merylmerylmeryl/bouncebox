@@ -105,10 +105,10 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 
 **Must work in v1**
 - Play (from the top) and Shuffle buttons; play/pause, previous, next, a scrubber you can drag, and **−5 / +5 second** skip buttons (5, not 10).
-- "Synced · N new" status under the title: plain text, not a button. N = versions that arrived since the app was last opened (coming back within 10 minutes counts as the same visit; a first sync of an empty phone shows none).
+- "Synced · N new" status under the title: plain text, not a button. N = versions that arrived since the app was last opened and haven't been played yet (Dec 21; coming back within 10 minutes counts as the same visit; a first sync of an empty phone shows none).
 - **Reorder by dragging** (long-press and drag on iPhone, like most music apps). The custom order is saved locally. A brand-new track goes to the top; a new version of an existing track keeps that track's spot.
 - Each row shows title + badges over artist · date on the left, and duration (white) over version on the right.
-- **The core feature:** when a new version of a track arrives, it replaces the old one in the playlist, in the same position, marked NEW. Track identity = artist + title + variant, so a "no vox" version never replaces the full mix. The old version's file is deleted from the phone once the new one is verified.
+- **The core feature:** when a new version of a track arrives, it replaces the old one in the playlist, in the same position, marked NEW until it's played. Track identity = artist + title + variant, so a "no vox" version never replaces the full mix. The old version's file is deleted from the phone once the new one is verified.
 - Offline playback; keeps playing when locked; lock-screen and Control Center controls.
 - Fast: opens straight to the playlist from the local index, then syncs in the background. Nothing waits on the network.
 - Target device: iPhone 16 Pro Max (440 × 956 pt). Lay out for it first; other sizes just need to not break.
@@ -201,7 +201,7 @@ Downloads start on their own, with these guards:
 - **✅ Night 4: S3 + catalog.** Bucket, two IAM users, upload with a random key, catalog.json written atomically. Setup: `scripts/aws-setup.sh` (see `docs/aws-setup.md`). First real upload verified Dec 19.
 - **✅ Night 5: notify.** ntfy push with the song name (opt-out) and a 15-min presigned play link; `-test-notify` to check it. The real push was verified Dec 19: tapping it played the song from S3. Later: test whether `Click: bouncebox://sync` opens the app (once it exists).
 - **✅ Night 6: state + retry queue.** `state.db` (SQLite) replaces `seen.json`. Bounces are queued when they're marked seen, every step is saved, and failures retry with backoff (30s → 5 min cap, never dropped). A restart or wake retries at once. The S3 key is saved before the upload, so retries can't orphan objects.
-- **Night 7: run and harden.** launchd plist, log file, sleep and Wi-Fi tests (including the wake retry), check that launchd can read the Music folder. _Plist, install script and log done; launchd reads `~/Music` with no prompt (Dec 19). Manual tests: `docs/running.md`._
+- **Night 7: run and harden.** launchd plist, log file, sleep and Wi-Fi tests (including the wake retry), check that launchd can read the Music folder. _Plist, install script and log done; launchd reads `~/Music` with no prompt (Dec 19). Wi-Fi-off and reboot tests passed Dec 21; the sleep test was dropped. Details: `docs/running.md`._
 
 **✅ Mac follow-up:** old-version cleanup in S3 (delete after the new version is uploaded and cataloged; policy gets DeleteObject). _(Dec 21: live, and confirmed on the real bucket. Old files are kept until their notification link expires. A late bounce of an older version number deletes nothing, and tracks with leftover old versions are cleaned up at their next bounce.)_
 
@@ -235,7 +235,7 @@ Downloads start on their own, with these guards:
 - [x] No-vox version does not replace the full mix _(P4, Dec 21: unit-tested)_
 - [x] Phone offline (airplane mode) → downloaded songs still play _(Dec 21, on the phone)_
 - [x] Locked phone keeps playing in the player app; lock-screen controls work _(P1, Dec 20)_
-- [ ] Wi-Fi off mid-upload; Mac asleep mid-upload; reboot with a pending item
+- [x] Wi-Fi off during a bounce; reboot with a pending item _(Dec 21; the sleep test was dropped)_
 - [ ] Bounce while daemon is stopped → picked up on start (unit-tested; confirm under launchd)
 - [ ] Folder with 300+ files → no errors (unit-tested with 320)
 

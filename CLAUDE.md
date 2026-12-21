@@ -31,7 +31,8 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   and loads `local.bouncebox` (template `scripts/local.bouncebox.plist`), logging to `~/Library/Logs/bouncebox.log`.
   Verified Dec 19 with scratch-state probe jobs: launchd reads `~/Music/Logic/Bounces` with no prompt and no Full
   Disk Access, and lsof/afinfo/afconvert work under launchd. Installed for real since Dec 19, and it delivered a real
-  bounce from the real folder. Left: the manual sleep, Wi-Fi and reboot tests in `docs/running.md`.
+  bounce from the real folder. The Wi-Fi-off and reboot tests in `docs/running.md` passed Dec 21. The owner dropped the sleep test (not relevant enough).
+  Left: a bounce while the daemon is stopped, and tracing a WAV+MP3 bounce.
 
 - **iPhone player P1 (play one file): works on the phone (Dec 20).** `ios/BounceboxPlayer/` (see its README).
   11 Swift Testing tests pass on the iPhone 16 Pro Max simulator (iOS 27.3), and the README's 5 "verify it yourself"
@@ -67,6 +68,7 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   is recognized by its inode, never by name, so the owner's own files there are never touched. Once a replaced
   file leaves `songs/`, its link can no longer be recognized, so `deleteReplaced` updates the links first and stops if that fails.
 - Nothing is read at `init`: `opened()` loads the library, because iOS can prewarm the app while files are still locked.
+- The NEW badge goes when that version starts playing, however it was started (`PlayerModel.onPlay`), or when a new visit starts.
 - `PlaylistModel.current` is what's in the player, which can be an older version than the list shows while it plays.
 - Tests and the `-sample` launch argument use `FakeS3` (one bucket per test). It, `Sample.swift` and the sample songs are left out
   of Release builds by `EXCLUDED_SOURCE_FILE_NAMES` in `project.yml`.

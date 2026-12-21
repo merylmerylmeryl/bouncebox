@@ -10,6 +10,8 @@ final class PlaylistModel {
     private var order = PlayOrder(playlist: [])
     private var tracksByID: [Track.ID: Track] = [:]
     private var newVersionIDs: Set<String> = []
+    /// Versions played since launch. Kept apart from `newVersionIDs`, which every sync sets again.
+    private var playedVersionIDs: Set<String> = []
     private var notOnMac: Set<Track.ID> = []
     /// What's in the player. While it plays, a sync may already have put a newer version of
     /// it in the list; that one is used the next time the track is started.
@@ -28,6 +30,7 @@ final class PlaylistModel {
         self.defaults = defaults
         self.songURL = songURL
         player.onFinish = { [weak self] in self?.songFinished() }
+        player.onPlay = { [weak self] in self?.songStarted() }
     }
 
     /// Shows the library as it is now. Never interrupts a song that has been started.
@@ -52,8 +55,9 @@ final class PlaylistModel {
     var tracks: [Track] { order.playlist.compactMap { tracksByID[$0] } }
     var newCount: Int { tracks.count(where: isNew) }
 
+    /// Arrived during this visit and not played yet.
     func isNew(_ track: Track) -> Bool {
-        track.newest.map { newVersionIDs.contains($0.id) } ?? false
+        track.newest.map { newVersionIDs.contains($0.id) && !playedVersionIDs.contains($0.id) } ?? false
     }
 
     /// Gone from the Mac's catalog, but still here and playable.
@@ -102,6 +106,11 @@ final class PlaylistModel {
         change(&order)
         loadCurrent()
         if wasPlaying { player.play() }
+    }
+
+    /// `current`, not the list's version: resuming an old version doesn't make the new one played.
+    private func songStarted() {
+        if let id = current?.newest?.id { playedVersionIDs.insert(id) }
     }
 
     private func songFinished() {

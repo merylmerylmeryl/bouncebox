@@ -49,6 +49,8 @@ final class PlayerModel {
     /// The position to act on: where we're headed if a seek is under way.
     private var position: Double { seekTarget ?? player.currentTime().seconds }
 
+    /// Called whenever playback starts or resumes, from the screen, the lock screen or by itself.
+    @ObservationIgnored var onPlay: (() -> Void)?
     /// Called when a song plays to its end.
     @ObservationIgnored var onFinish: (() -> Void)?
 
@@ -96,6 +98,7 @@ final class PlayerModel {
         }
         AudioSession.activate()
         player.play()
+        onPlay?()
     }
 
     func pause() {

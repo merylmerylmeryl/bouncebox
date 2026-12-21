@@ -18,7 +18,7 @@ fetches the Mac's `catalog.json` from your private S3 bucket and downloads what'
   that lost more than half your tracks is ignored, with a warning. A "no vox" bounce is its own track, so it
   never replaces the full mix. Only files written down as replaced are deleted, so a damaged list can't wipe songs.
 - **Wi-Fi only**, unless you turn on "Sync over cellular". iOS enforces it, not our code.
-- NEW marks versions that arrived during this visit. Being away for 10 minutes or more starts a new visit.
+- NEW marks versions that arrived during this visit, until you play them. Being away for 10 minutes or more starts a new visit.
 - Play, shuffle, tap a row, drag to reorder, −5 / +5, scrubber, lock-screen controls, and playback
   while locked. A song that's playing is never interrupted by a sync.
 - **Your songs are in the Files app**, under On My iPhone › Bouncebox, with readable names. (A Mac this iPhone
