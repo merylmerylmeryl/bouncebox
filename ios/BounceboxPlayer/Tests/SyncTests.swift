@@ -7,6 +7,7 @@ import Testing
 struct SyncTests {
     private let settings: BucketSettings
     private let folder: URL
+    private let shared: URL
     private let defaults: UserDefaults
     private let song: Data
     nonisolated private static let songLength = 3.0
@@ -17,6 +18,7 @@ struct SyncTests {
             bucket: "test-\(id)", region: "us-east-1", accessKeyID: "AKIAIOSFODNN7EXAMPLE", secret: "secretsecretsecret"
         )
         folder = FileManager.default.temporaryDirectory.appending(path: "library-\(id)", directoryHint: .isDirectory)
+        shared = FileManager.default.temporaryDirectory.appending(path: "shared-\(id)", directoryHint: .isDirectory)
         defaults = UserDefaults(suiteName: "SyncTests-\(id)")!
         let file = try TestAudio.silence(seconds: Self.songLength)
         song = try Data(contentsOf: file)
@@ -34,7 +36,7 @@ struct SyncTests {
     }
 
     private func launch() -> Phone {
-        let library = Library(folder: folder)
+        let library = Library(folder: folder, shared: shared)
         let playlist = PlaylistModel(defaults: defaults) { library.url(for: $0) }
         let sync = SyncModel(
             library: library, playlist: playlist, store: MemoryStore(settings),
@@ -149,6 +151,57 @@ struct SyncTests {
         phone.sync.closed(at: now + 60)
         phone.sync.opened(at: now + 3600)
         #expect(phone.playlist.newCount == 0)
+    }
+
+    // MARK: The Files app
+
+    private func sharedNames() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: shared.path).sorted()
+    }
+
+    @Test func filesShowsTheNewestVersionsByName() async throws {
+        try upload([Bounce(title: "a/b", hour: 1), Bounce(title: "c", variant: "no vox", hour: 2)])
+        let phone = launch()
+        await phone.sync.sync()
+        #expect(try sharedNames() == ["Nova Kite - a-b v1.0.m4a", "Nova Kite - c (no vox) v1.0.m4a"])
+        let link = shared.appending(path: "Nova Kite - a-b v1.0.m4a")
+        #expect(try Data(contentsOf: link) == song)
+        #expect(try link.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+
+        try upload([Bounce(title: "a/b", version: "1.1", hour: 3), Bounce(title: "c", variant: "no vox", hour: 2)])
+        await phone.sync.sync()
+        #expect(try sharedNames() == ["Nova Kite - a-b v1.1.m4a", "Nova Kite - c (no vox) v1.0.m4a"])
+    }
+
+    @Test func titlesThatComeOutTheSameBothShow() async throws {
+        try upload([Bounce(title: "a/b", hour: 1), Bounce(title: "a:b", hour: 2)])
+        await launch().sync.sync()
+        #expect(try sharedNames() == ["Nova Kite - a-b v1.0 2.m4a", "Nova Kite - a-b v1.0.m4a"])
+    }
+
+    @Test func changesMadeInFilesCantBreakThePlayer() async throws {
+        try upload([Bounce(title: "a", hour: 1), Bounce(title: "b", hour: 2)])
+        await launch().sync.sync()
+        let names = try sharedNames()
+        try FileManager.default.removeItem(at: shared.appending(path: names[0]))
+        try FileManager.default.moveItem(at: shared.appending(path: names[1]), to: shared.appending(path: "mine.m4a"))
+        try Data("notes".utf8).write(to: shared.appending(path: "lyrics.txt"))
+
+        let phone = launch()
+        #expect(phone.playlist.tracks.allSatisfy { phone.library.url(for: $0) != nil })
+        #expect(try sharedNames() == names + ["lyrics.txt"])
+        #expect(try Data(contentsOf: shared.appending(path: "lyrics.txt")) == Data("notes".utf8))
+    }
+
+    @Test func fileNamesAreSafe() {
+        func name(_ title: String) -> String {
+            Track(id: "t", artist: "..Nova", title: title, versions: [
+                Version(id: "v", version: "1.0", key: "k", duration: 1, bytes: 1, added: .now),
+            ]).fileName(extension: "m4a")
+        }
+        #expect(name("u never call ;(") == "Nova - u never call ;( v1.0.m4a")
+        #expect(name("../../x:y") == "Nova - ..-..-x-y v1.0.m4a")
+        #expect(name(String(repeating: "é", count: 300)).utf8.count <= 255)
     }
 
     // MARK: Bad downloads

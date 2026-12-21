@@ -19,6 +19,8 @@ final class Library {
     private(set) var songs: [Song] = []
 
     private let folder: URL
+    /// The folder the Files app shows, or nil for none. See `updateShared`.
+    private let shared: URL?
     private var index: URL { folder.appending(path: "library.json") }
     private var files: URL { folder.appending(path: "songs", directoryHint: .isDirectory) }
     /// Downloads that haven't been checked yet.
@@ -26,14 +28,16 @@ final class Library {
 
     private static let log = Logger(subsystem: "local.bouncebox.player", category: "library")
 
-    init(folder: URL = .applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)) {
+    init(folder: URL = .applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory), shared: URL? = nil) {
         self.folder = folder
+        self.shared = shared
     }
 
     /// Reads library.json. A song whose file has gone missing is left out, so it's downloaded again.
     func load() {
         try? FileManager.default.removeItem(at: incoming) // left over from a download that was cut off
         guard let data = try? Data(contentsOf: index) else { return }
+        defer { updateShared() }
         do {
             songs = try Catalog.decoder().decode(Index.self, from: data).songs.filter { url(for: $0.track) != nil }
         } catch {
@@ -139,6 +143,57 @@ final class Library {
         }
         try encoder.encode(Index(songs: updated)).write(to: index, options: .atomic)
         songs = updated
+        updateShared()
+    }
+
+    // MARK: The Files app
+
+    /// Lists the songs in the Files app under readable names. Each is a hard link, a second name
+    /// for the same file, so it takes no space, and renaming or deleting it there leaves the
+    /// player's own copy alone: the link is put back here. Files you add yourself are never touched.
+    private func updateShared() {
+        guard let shared else { return }
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: shared, withIntermediateDirectories: true)
+            var wanted: [String: URL] = [:]
+            for song in songs.sorted(by: { $0.track.id < $1.track.id }) {
+                guard let file = url(for: song.track) else { continue }
+                var name = song.track.fileName(extension: file.pathExtension)
+                var copy = 1
+                while wanted[name] != nil { // two titles can come out the same, like "a/b" and "a:b"
+                    copy += 1
+                    name = song.track.fileName(suffix: " \(copy)", extension: file.pathExtension)
+                }
+                wanted[name] = file
+            }
+
+            // Links to our files, whatever they're called now, including ones to replaced versions.
+            let ours = Set(try manager.contentsOfDirectory(at: files, includingPropertiesForKeys: nil).compactMap(Self.fileNumber))
+            for url in try manager.contentsOfDirectory(at: shared, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) {
+                guard let number = Self.fileNumber(url), ours.contains(number) else { continue }
+                if wanted[url.lastPathComponent].flatMap(Self.fileNumber) == number {
+                    wanted[url.lastPathComponent] = nil // already there
+                } else {
+                    try manager.removeItem(at: url)
+                }
+            }
+            for (name, file) in wanted {
+                var link = shared.appending(path: name)
+                guard !manager.fileExists(atPath: link.path) else { continue } // someone else's file
+                try manager.linkItem(at: file, to: link)
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try link.setResourceValues(values)
+            }
+        } catch {
+            Self.log.error("couldn't update the Files folder: \(error)") // the player doesn't need it
+        }
+    }
+
+    /// The same for every link to one file.
+    private static func fileNumber(_ url: URL) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? Int
     }
 }
 
@@ -148,6 +203,17 @@ struct SuspiciousCatalog: LocalizedError, Equatable {
     var known: Int
     var errorDescription: String? {
         "Ignored the Mac's list: \(lost) of \(known) songs are missing from it"
+    }
+}
+
+extension Track {
+    /// "Nova Kite - PAPER MOON (no vox) v1.6.m4a", without anything a file name can't have.
+    func fileName(suffix: String = "", extension ext: String) -> String {
+        let end = " v\(newest?.version ?? "")\(suffix)"
+        var name = "\(artist) - \(fullTitle)"
+        name = String(name.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 }.drop { $0 == "." || $0 == " " })
+        while name.utf8.count > 200 { name.removeLast() } // the limit is 255 bytes in all
+        return (name + end).replacing("/", with: "-") + ".\(ext)"
     }
 }
 

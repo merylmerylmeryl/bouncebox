@@ -19,7 +19,7 @@ struct BounceboxPlayerApp: App {
         #if DEBUG
         if Sample.isRequested { return Sample.app() }
         #endif
-        let library = Library()
+        let library = Library(shared: .documentsDirectory)
         let playlist = PlaylistModel { library.url(for: $0) }
         return (playlist, SyncModel(library: library, playlist: playlist, store: Keychain()))
     }

@@ -49,6 +49,9 @@ targets:
         CFBundleVersion: "1"
         # The only extra capability: keep playing audio when locked or in the background.
         UIBackgroundModes: [audio]
+        # Shows the app's Documents folder (links to the songs) in the Files app. Both are needed.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: { UIColorName: LaunchBackground }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:

@@ -16,7 +16,10 @@ fetches the Mac's `catalog.json` from your private S3 bucket and downloads what'
 - NEW marks versions that arrived during this visit. Being away for 10 minutes or more starts a new visit.
 - Play, shuffle, tap a row, drag to reorder, −5 / +5, scrubber, lock-screen controls, and playback
   while locked. A song that's playing is never interrupted by a sync.
-- Songs are stored inside the app, not in Files and not in iCloud backups.
+- **Your songs are in the Files app**, under On My iPhone › Bouncebox, with readable names. (A Mac this iPhone
+  trusts can see that folder in Finder too.) Each is a hard link to the player's own copy, so it takes no extra space, and
+  renaming or deleting one there can't break the player: it's put back at the next launch or sync. Files you add are left alone.
+- Songs are left out of iCloud backups.
 - **No third-party code, no permissions** beyond background audio. All networking is in one file.
   You can check all of this yourself, below.
 

@@ -175,7 +175,7 @@ Downloads start on their own, with these guards:
 
 **Under the hood**
 - **Playback:** AVPlayer; audio session `.playback` plus the "Audio" background mode; MPNowPlayingInfoCenter and MPRemoteCommandCenter for lock-screen controls (skip-backward and skip-forward commands with 5-second intervals).
-- **Storage:** files in Application Support (not visible in Files). Local index in one small JSON file, `library.json`, written atomically (P3; simpler than SwiftData or SQLite for a few dozen tracks).
+- **Storage:** files in Application Support, with readable hard links in Documents so they show in the Files app (Dec 20, on request). Local index in one small JSON file, `library.json`, written atomically (P3; simpler than SwiftData or SQLite for a few dozen tracks).
 - **Sync:** on launch, on returning to the app, on pull-to-refresh, and when opened from the notification. iOS background refresh is unreliable, so don't count on it.
 - **Notification tap:** `Click: bouncebox://sync` to open the app. **Unverified:** whether ntfy on iOS opens custom schemes. Fallback: Safari (proven to work).
 - **Distribution (decided Dec 19):** free Apple ID for now; reinstall from Xcode every 7 days. Upgrade to the Apple Developer Program ($99/yr) only if that gets annoying or real push notifications are wanted.

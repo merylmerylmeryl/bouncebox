@@ -12,7 +12,9 @@ enum Sample {
         let suite = "sample"
         let defaults = UserDefaults(suiteName: suite)!
         let folder = URL.applicationSupportDirectory.appending(path: "SampleLibrary", directoryHint: .isDirectory)
+        let shared = URL.documentsDirectory.appending(path: "Sample", directoryHint: .isDirectory)
         if CommandLine.arguments.contains("-reset") {
+            try? FileManager.default.removeItem(at: shared)
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
@@ -22,7 +24,7 @@ enum Sample {
         let store = MemoryStore(CommandLine.arguments.contains("-disconnected") ? nil : settings)
         FakeS3.serve(objects(), at: settings.host)
 
-        let library = Library(folder: folder)
+        let library = Library(folder: folder, shared: shared)
         let playlist = PlaylistModel(defaults: defaults) { library.url(for: $0) }
         return (playlist, SyncModel(
             library: library, playlist: playlist, store: store, defaults: defaults, protocols: [FakeS3.self]
