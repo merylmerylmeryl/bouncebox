@@ -1,30 +1,59 @@
 # Bouncebox Player (iPhone)
 
-Step P1 of the player in `docs/PLAN.md`: play one bundled song, with background
-audio and lock-screen controls. No styling yet.
+Step P3 of the player in `docs/PLAN.md`: the v1 screen, "Latest bounces", with real songs. It
+fetches the Mac's `catalog.json` from your private S3 bucket and downloads what's new.
 
 ## What it does, and doesn't do
-- Plays `Resources/test.m4a` with play/pause, a draggable scrubber, −5 / +5 second
-  buttons and elapsed / total time.
-- Keeps playing when the phone is locked (`.playback` audio session + the Audio
-  background mode). The lock screen and Control Center show the song, with ⟲5 / ⟳5
-  buttons and a scrubber.
-- **No networking code, no third-party code, no permissions** beyond background audio.
-  Only Apple frameworks: SwiftUI, AVFoundation, MediaPlayer, Combine. You can check all of
-  this yourself, below.
+- **Syncs** at launch, when you come back to the app, and when you pull the list down. The list
+  opens from what's on the phone; nothing waits for the network.
+- **Checks every download before using it:** the key is exactly `songs/<32 hex>.m4a` or `.mp3`, S3
+  says it's the matching audio type, the size matches the catalog to the byte, iOS can play it, and
+  the length is within 1 second. A song that fails is left out, listed in Settings, and tried again next time.
+- **Never deletes a song.** A track that's gone from the catalog stays, marked "not on Mac". A catalog
+  that lost more than half your tracks is ignored, with a warning. A new version takes over its track's
+  place in the list once it's checked; the old file stays on the phone until P4 adds the cleanup.
+- **Wi-Fi only**, unless you turn on "Sync over cellular". iOS enforces it, not our code.
+- NEW marks versions that arrived during this visit. Being away for 10 minutes or more starts a new visit.
+- Play, shuffle, tap a row, drag to reorder, −5 / +5, scrubber, lock-screen controls, and playback
+  while locked. A song that's playing is never interrupted by a sync.
+- Songs are stored inside the app, not in Files and not in iCloud backups.
+- **No third-party code, no permissions** beyond background audio. All networking is in one file.
+  You can check all of this yourself, below.
+
+## Connect it to your bucket
+You need the four values from `scripts/aws-setup.sh`: the bucket name, the region, and the
+**phone's** access key ID and secret (`bouncebox-phone`, read-only). Tap Connect in the app and
+enter them. They're saved in the iPhone's Keychain: readable only while the phone is unlocked, never synced
+to iCloud, never restored to another device. Don't use the Mac's key: that one can write to the bucket.
 
 ## Files
 | File | What it is |
 |---|---|
 | `project.yml` | XcodeGen spec, the source of truth for the Xcode project |
 | `Config/App.xcconfig` | bundle ID and signing defaults; includes your `Local.xcconfig` if present |
-| `Sources/PlayerModel.swift` | wraps AVPlayer; play, pause, skip, seek, scrubbing |
+| `Sources/Catalog.swift` | reads catalog.json: tracks and versions |
+| `Sources/SyncModel.swift` | the sync: when it runs, what order, what the status line says |
+| `Sources/S3Client.swift` | **all networking**: signed HTTPS GETs to your bucket, no redirects |
+| `Sources/S3Signer.swift` | AWS's request signature (SigV4), on Apple's CryptoKit |
+| `Sources/BucketSettings.swift`, `Keychain.swift` | your bucket and key: checked, then kept in the Keychain |
+| `Sources/SongKey.swift`, `SongCheck.swift` | the download guards |
+| `Sources/Library.swift` | the songs on the phone, and `library.json`, which lists them |
+| `Sources/Sample.swift`, `FakeS3.swift` | made-up songs from a fake S3, for the tests; not in Release builds |
+| `Sources/PlayOrder.swift` | what plays next: list order, shuffle, dragging, where new tracks go |
+| `Sources/PlaylistModel.swift` | the playlist: ties the order to the player and saves it |
+| `Sources/PlayerModel.swift` | wraps AVPlayer; load, play, pause, skip, seek, scrubbing |
 | `Sources/NowPlaying.swift` | lock screen / Control Center info and buttons |
 | `Sources/AudioSession.swift` | `.playback` session, phone-call interruptions |
 | `Sources/Skip.swift` | skip math: never below 0, never past the end |
 | `Sources/TimeFormat.swift` | `m:ss` labels |
-| `Sources/PlayerView.swift` | the screen |
-| `Tests/` | Swift Testing tests for `Skip` and `TimeFormat` |
+| `Sources/PlaylistScreen.swift` | the screen: header, buttons, track list |
+| `Sources/TrackRow.swift`, `PlayerCard.swift`, `ScrubBar.swift` | its parts |
+| `Sources/SettingsScreen.swift` | bucket and key, cellular switch, storage used, skipped songs |
+| `Sources/Theme.swift` | colors |
+| `Resources/Assets.xcassets` | background, cat, icons, launch color |
+| `Art/` | SVG sources of the background and the cat; `render.sh` bakes them to PNG |
+| `Tests/` | Swift Testing unit tests |
+| `UITests/` | drives the app in the simulator: connecting, buttons, scrubber, drag to reorder |
 
 Generated and not committed: `BounceboxPlayer.xcodeproj`, `Generated/Info.plist`.
 Also not committed: `Config/Local.xcconfig` (your Team ID) and `Resources/test.m4a` (your song).
@@ -36,8 +65,14 @@ cd ios/BounceboxPlayer
 xcodegen generate     # after any change to project.yml, or after adding/removing files
 xcodebuild test -project BounceboxPlayer.xcodeproj -scheme BounceboxPlayer \
   -destination 'platform=iOS Simulator,name=iPhone 16 Pro Max'
+# only the quick unit tests: add  -only-testing:BounceboxPlayerTests
 open BounceboxPlayer.xcodeproj   # then pick the iPhone 16 Pro Max simulator and press Run
 ```
+Run the UI tests on one simulator with nothing else going on: on a busy Mac the simulated long-press can get
+lost, and the drag test fails with the order unchanged.
+
+To run a debug build on made-up songs, with no network or keys, add the launch argument `-sample` (and
+`-reset` to start from an empty phone) in the scheme. Your real library and settings aren't touched.
 
 ## Verify it yourself
 Build a Release copy, then check what's actually in it:
@@ -47,8 +82,12 @@ xcodebuild build -project BounceboxPlayer.xcodeproj -scheme BounceboxPlayer -con
   -destination 'generic/platform=iOS Simulator' -derivedDataPath build
 APP=build/Build/Products/Release-iphonesimulator/BounceboxPlayer.app
 
-# 1. No networking code. Expect: "no networking code"
-grep -rnE 'URLSession|import Network|NWConnection|Socket|WKWebView|https?:' Sources/ || echo "no networking code"
+# 1. Networking is in one file. Expect: only Sources/S3Client.swift
+grep -rlE 'URLSession\(|import Network|NWConnection|Socket|WKWebView' Sources/
+#    The one address it builds. Expect: a single line, "https://\(settings.host)/…"
+grep -rn '"https\?:' Sources/
+#    That host is always your bucket at Amazon. Expect: ….s3.….amazonaws.com
+grep -n 'var host' Sources/BucketSettings.swift
 
 # 2. No third-party packages. Expect: "no packages"
 grep -n '^packages:' project.yml || echo "no packages"
@@ -62,4 +101,8 @@ plutil -p Generated/Info.plist | grep -i UsageDescription || echo "asks for no p
 
 # 5. Entitlements. Expect: none (a debug build may show get-task-allow, which lets Xcode debug it)
 codesign -d --entitlements - "$APP"
+
+# 6. The test fakes and sample songs aren't in it. Expect: "no fakes"
+strings "$APP/BounceboxPlayer" | grep -iE 'FakeS3|samplesample' || echo "no fakes"
+ls "$APP" | grep -E 'sample|m4a' || echo "no sample songs"
 ```

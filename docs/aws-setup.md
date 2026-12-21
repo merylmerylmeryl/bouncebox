@@ -53,7 +53,7 @@ an access key for a user that doesn't have one yet.
 - There's no `DeleteObject`: the daemon never deletes anything.
 
 **`bouncebox-phone`:** keys are printed once. Save them in your password manager. They go into the app's settings in
-milestone P2 (stored in the iOS Keychain), never on the Mac. Its inline policy is `bouncebox-phone`:
+step P3 (stored in the iOS Keychain), never on the Mac. Its inline policy is `bouncebox-phone`:
 
 ```json
 {

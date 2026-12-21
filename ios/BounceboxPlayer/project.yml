@@ -31,8 +31,13 @@ targets:
       Release: Config/App.xcconfig
     sources:
       - path: Sources
+      - path: Resources/Assets.xcassets
+      # Debug builds only (see EXCLUDED_SOURCE_FILE_NAMES): made-up songs for the tests
+      # and the `-sample` launch argument.
+      - path: Resources/sample-catalog.json
+        buildPhase: resources
       # The test song is yours and stays out of the public repo (gitignored).
-      # Without it the app still builds and says the file is missing.
+      # Without it the app still builds, but `-sample` and the UI tests need it.
       - path: Resources/test.m4a
         optional: true
         buildPhase: resources
@@ -40,24 +45,42 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: Bouncebox
-        CFBundleShortVersionString: "0.1"
+        CFBundleShortVersionString: "0.3"
         CFBundleVersion: "1"
         # The only extra capability: keep playing audio when locked or in the background.
         UIBackgroundModes: [audio]
-        UILaunchScreen: {}
+        UILaunchScreen: { UIColorName: LaunchBackground }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1" # iPhone only
+        ASSETCATALOG_COMPILER_APPICON_NAME: "" # no icon yet; XcodeGen's default expects one
+      configs:
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: [sample-catalog.json, test.m4a, Sample.swift, FakeS3.swift]
     scheme:
       testTargets:
         - BounceboxPlayerTests
+        - BounceboxPlayerUITests
 
   BounceboxPlayerTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - path: Tests
+    dependencies:
+      - target: BounceboxPlayer
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+
+  # Drives the real app in the simulator: buttons, and drag to reorder.
+  BounceboxPlayerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
     dependencies:
       - target: BounceboxPlayer
     settings:

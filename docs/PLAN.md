@@ -105,7 +105,7 @@ Examples (names faked): `111 nova kite - PAPER MOON - v3.1 12-17-26.wav`, `____G
 
 **Must work in v1**
 - Play (from the top) and Shuffle buttons; play/pause, previous, next, a scrubber you can drag, and **−5 / +5 second** skip buttons (5, not 10).
-- "Synced · N new" status under the title: plain text, not a button. N = versions that arrived since the app was last opened.
+- "Synced · N new" status under the title: plain text, not a button. N = versions that arrived since the app was last opened (coming back within 10 minutes counts as the same visit; a first sync of an empty phone shows none).
 - **Reorder by dragging** (long-press and drag on iPhone, like most music apps). The custom order is saved locally. A brand-new track goes to the top; a new version of an existing track keeps that track's spot.
 - Each row shows title + badges over artist · date on the left, and duration (white) over version on the right.
 - **The core feature:** when a new version of a track arrives, it replaces the old one in the playlist, in the same position, marked NEW. Track identity = artist + title + variant, so a "no vox" version never replaces the full mix. The old version's file is deleted from the phone once the new one is verified.
@@ -124,7 +124,7 @@ Mockup: https://claude.ai/artifact/JTnpXc6bXvgJ2rTB7tBT8h. Tidal-style layout on
 - Player card docked at the bottom (near-black, 2px blue-violet border): solid fuchsia music-note tile, title (fuchsia), artist · date · version, scrubber (fuchsia fill), then −5 (counterclockwise arrow), previous, play/pause (lilac circle), next, +5 (clockwise arrow).
 
 *Background (decorative, behind everything)*
-- Five wide black buildings plus a lighter back row. Big rounded-rectangle windows, one color per building: fuchsia or blue-violet. Solid black frame, divider and sill; light top-to-bottom gradient; small corner shine; soft glow in the window's color. About 4 windows per building are dark.
+- Five wide black buildings plus a lighter back row. Big rounded-rectangle windows, one color per building: fuchsia or blue-violet. No frames, dividers or sills (removed Dec 20; the mockup still has them); light top-to-bottom gradient; small corner shine; soft glow in the window's color. About 4 windows per building are dark.
 - White and lavender four-point twinkle stars with a purple glow, scattered unevenly.
 - Nearly white crescent moon, upper right, with a soft pink glow.
 - Dark tint behind the list and player down to the bottom edge; lights behind the header dimmed about 50% so text stays readable.
@@ -163,7 +163,7 @@ Then compare side by side, name what's off ("moon too small", "rows too tall"), 
 **Automatic downloads, done safely**
 Downloads start on their own, with these guards:
 - **Trusted source only.** Files come only from my private bucket. Only the Mac's write user can add files; the phone's key is read-only, so a leaked phone key can't plant anything.
-- **Only expected files.** Download only keys under `songs/` that the catalog lists, with Content-Type `audio/mp4`. Anything else is skipped and logged.
+- **Only expected files.** Download only keys that the catalog lists and that look exactly like `songs/<32 hex>.m4a` (Content-Type `audio/mp4`) or `.mp3` (`audio/mpeg`, because the Mac uploads MP3 bounces as they are). Anything else is skipped and logged.
 - **Verify before use.** Download to a temp file, check the byte count matches the catalog, check AVFoundation opens it and the duration matches (±1s), then move it into the library. A failed or half download never shows up as a track; it retries later.
 - **Never delete because of the catalog.** If a track disappears from the catalog, mark it "not on Mac" instead of deleting it. If a new catalog would drop more than half the tracks at once, ignore it and show a warning (protects against a broken or empty catalog wiping the phone).
 - **Wi-Fi only by default**, with a setting to allow cellular.
@@ -175,8 +175,8 @@ Downloads start on their own, with these guards:
 
 **Under the hood**
 - **Playback:** AVPlayer; audio session `.playback` plus the "Audio" background mode; MPNowPlayingInfoCenter and MPRemoteCommandCenter for lock-screen controls (skip-backward and skip-forward commands with 5-second intervals).
-- **Storage:** files in Application Support (not visible in Files). Local index in SwiftData or SQLite.
-- **Sync:** on launch, on pull-to-refresh, and when opened from the notification. iOS background refresh is unreliable, so don't count on it.
+- **Storage:** files in Application Support (not visible in Files). Local index in one small JSON file, `library.json`, written atomically (P3; simpler than SwiftData or SQLite for a few dozen tracks).
+- **Sync:** on launch, on returning to the app, on pull-to-refresh, and when opened from the notification. iOS background refresh is unreliable, so don't count on it.
 - **Notification tap:** `Click: bouncebox://sync` to open the app. **Unverified:** whether ntfy on iOS opens custom schemes. Fallback: Safari (proven to work).
 - **Distribution (decided Dec 19):** free Apple ID for now; reinstall from Xcode every 7 days. Upgrade to the Apple Developer Program ($99/yr) only if that gets annoying or real push notifications are wanted.
 
@@ -207,8 +207,8 @@ Downloads start on their own, with these guards:
 
 **iPhone player** (free Apple ID; reinstall every 7 days)
 - **✅ P1: play one file.** _(Dec 20: runs on the phone; plays when locked; lock-screen ±5 works.)_ Xcode project; play a bundled m4a; play/pause, scrubber, −5/+5; background audio; lock-screen controls. Proves the hardest iOS parts first.
-- **P2: the v1 screen.** Build the mockup's playlist + docked player in SwiftUI with the colors above, from a hard-coded sample catalog, including drag to reorder.
-- **P3: sync + safe downloads.** Settings for the read-only keys (Keychain); fetch catalog.json; automatic downloads with every guard above; local index.
+- **✅ P2: the v1 screen.** _(Dec 20: matches the mockup in the simulator; installed on the phone, checks there still to do.)_ Build the mockup's playlist + docked player in SwiftUI with the colors above, from a hard-coded sample catalog, including drag to reorder.
+- **✅ P3: sync + safe downloads.** _(Dec 20: works in the simulator against a fake S3; the phone is connected to the real bucket, checks there still to do.)_ Settings for the read-only keys (Keychain); fetch catalog.json; automatic downloads with every guard above; local index.
 - **P4: version replacement.** New version replaces old in place, NEW badge, old file deleted from the phone after the new one is verified; tests for the no-vox rule and the "catalog dropped half the tracks" guard. **v1 done.**
 - **Later:** multiple playlists, smart playlists, library screen, mascot art.
 
@@ -226,10 +226,10 @@ Downloads start on their own, with these guards:
 - [ ] Filename with spaces and non-ASCII characters (detection unit-tested; parsing night 2)
 - [ ] New version replaces old in the playlist on the phone, same position, marked NEW
 - [x] −5 / +5 buttons skip exactly 5 seconds, also from the lock screen _(P1, Dec 20: unit-tested; works on the phone's lock screen)_
-- [ ] "Synced · N new" count matches what arrived since the last open
-- [ ] Drag to reorder; order survives an app restart and a sync
-- [ ] Half-finished or wrong-size download never appears as a track
-- [ ] Catalog that drops most tracks is ignored, with a warning; nothing deleted
+- [x] "Synced · N new" count matches what arrived since the last open _(P3, Dec 20: unit-tested)_
+- [ ] Drag to reorder; order survives an app restart and a sync _(Dec 20: UI-tested in the simulator)_
+- [x] Half-finished or wrong-size download never appears as a track _(P3, Dec 20: unit-tested)_
+- [x] Catalog that drops most tracks is ignored, with a warning; nothing deleted _(P3, Dec 20: unit-tested)_
 - [ ] Cellular off by default: no downloads until on Wi-Fi
 - [ ] Old version deleted from S3 only after the new upload and catalog both succeed; failed upload leaves the old one in place
 - [ ] No-vox version does not replace the full mix

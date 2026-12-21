@@ -1,0 +1,310 @@
+import Foundation
+import Testing
+@testable import BounceboxPlayer
+
+/// The real sync, library and player, with `FakeS3` in place of the network.
+@MainActor
+struct SyncTests {
+    private let settings: BucketSettings
+    private let folder: URL
+    private let defaults: UserDefaults
+    private let song: Data
+    nonisolated private static let songLength = 3.0
+
+    init() throws {
+        let id = UUID().uuidString.lowercased()
+        settings = try BucketSettings(
+            bucket: "test-\(id)", region: "us-east-1", accessKeyID: "AKIAIOSFODNN7EXAMPLE", secret: "secretsecretsecret"
+        )
+        folder = FileManager.default.temporaryDirectory.appending(path: "library-\(id)", directoryHint: .isDirectory)
+        defaults = UserDefaults(suiteName: "SyncTests-\(id)")!
+        let file = try TestAudio.silence(seconds: Self.songLength)
+        song = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+    }
+
+    // MARK: Helpers
+
+    /// A phone, as it is after a launch: same folder and defaults, nothing in memory.
+    private struct Phone {
+        let library: Library
+        let playlist: PlaylistModel
+        let sync: SyncModel
+        @MainActor var titles: [String] { playlist.tracks.map { "\($0.fullTitle) v\($0.newest!.version)" } }
+    }
+
+    private func launch() -> Phone {
+        let library = Library(folder: folder)
+        let playlist = PlaylistModel(defaults: defaults) { library.url(for: $0) }
+        let sync = SyncModel(
+            library: library, playlist: playlist, store: MemoryStore(settings),
+            defaults: defaults, protocols: [FakeS3.self]
+        )
+        sync.opened()
+        return Phone(library: library, playlist: playlist, sync: sync)
+    }
+
+    private struct Bounce {
+        var title: String
+        var variant: String?
+        var version = "1.0"
+        /// Hours since some start: when the Mac uploaded it.
+        var hour = 0
+        var bytes: Int?
+        var duration = SyncTests.songLength
+        var key: String?
+
+        var trackID: String { "trk_\(title)_\(variant ?? "")" }
+        var objectKey: String {
+            let hex = "\(trackID)\(version)".utf8.map { String(format: "%02x", $0) }.joined()
+            return key ?? "songs/\(String((hex + String(repeating: "0", count: 32)).prefix(32))).m4a"
+        }
+    }
+
+    private func upload(_ bounces: [Bounce], replacing objects: [String: FakeS3.Object] = [:]) throws {
+        let tracks: [[String: Any]] = bounces.map { bounce in
+            ["id": bounce.trackID, "artist": "Nova Kite", "title": bounce.title,
+             "variant": bounce.variant ?? NSNull(),
+             "versions": [[
+                 "id": "ver_\(bounce.trackID)\(bounce.version)", "version": bounce.version, "date": "2026-12-17",
+                 "key": bounce.objectKey, "duration": bounce.duration, "bytes": bounce.bytes ?? song.count,
+                 "added": Date(timeIntervalSince1970: Double(bounce.hour) * 3600).ISO8601Format(),
+             ] as [String: Any]]]
+        }
+        var all = ["catalog.json": FakeS3.Object(
+            body: try JSONSerialization.data(withJSONObject: ["tracks": tracks]), contentType: "application/json"
+        )]
+        for bounce in bounces { all[bounce.objectKey] = .init(body: song, contentType: "audio/mp4") }
+        FakeS3.serve(all.merging(objects) { $1 }, at: settings.host)
+    }
+
+    private var songRequests: [String] { FakeS3.requests(at: settings.host).filter { $0 != "catalog.json" } }
+
+    // MARK: The normal case
+
+    @Test func fillsAnEmptyPhoneLatestOnTopAndStaysPlayableOffline() async throws {
+        try upload([Bounce(title: "a", hour: 1), Bounce(title: "b", hour: 3), Bounce(title: "c", hour: 2)])
+        let phone = launch()
+        await phone.sync.sync()
+        #expect(phone.sync.status == .synced)
+        #expect(phone.sync.problems.isEmpty)
+        #expect(phone.titles == ["b v1.0", "c v1.0", "a v1.0"])
+        #expect(phone.playlist.newCount == 0) // a first fill isn't news
+        #expect(phone.playlist.current?.title == "b")
+        #expect(phone.playlist.player.problem == nil)
+        #expect(phone.sync.storageUsed == 3 * song.count)
+
+        FakeS3.serve(["catalog.json": .init(error: .notConnectedToInternet)], at: settings.host)
+        let offline = launch()
+        #expect(offline.titles == phone.titles) // before any sync
+        await offline.sync.sync()
+        #expect(offline.sync.status == .offline)
+        #expect(offline.titles == phone.titles)
+        #expect(offline.playlist.tracks.allSatisfy { offline.library.url(for: $0) != nil })
+    }
+
+    @Test func downloadsNothingTwice() async throws {
+        try upload([Bounce(title: "a"), Bounce(title: "b")])
+        let phone = launch()
+        await phone.sync.sync()
+        await phone.sync.sync()
+        await launch().sync.sync()
+        #expect(songRequests.count == 2)
+    }
+
+    @Test func aNewVersionTakesTheTracksPlaceAndIsMarkedNew() async throws {
+        try upload([Bounce(title: "a", hour: 1), Bounce(title: "b", hour: 2), Bounce(title: "c", hour: 3)])
+        let phone = launch()
+        await phone.sync.sync()
+        try upload([
+            Bounce(title: "a", hour: 1), Bounce(title: "b", version: "1.1", hour: 9), Bounce(title: "c", hour: 3),
+        ])
+        await phone.sync.sync()
+        #expect(phone.titles == ["c v1.0", "b v1.1", "a v1.0"])
+        #expect(phone.playlist.tracks.map(phone.playlist.isNew) == [false, true, false])
+        #expect(launch().titles == phone.titles)
+    }
+
+    @Test func aNoVoxVersionIsItsOwnTrack() async throws {
+        try upload([Bounce(title: "a", hour: 1)])
+        let phone = launch()
+        await phone.sync.sync()
+        try upload([Bounce(title: "a", hour: 1), Bounce(title: "a", variant: "no vox", version: "2.0", hour: 2)])
+        await phone.sync.sync()
+        #expect(phone.titles == ["a (no vox) v2.0", "a v1.0"])
+    }
+
+    @Test func newBadgesLastForTheVisit() async throws {
+        try upload([Bounce(title: "a")])
+        let phone = launch()
+        await phone.sync.sync()
+        try upload([Bounce(title: "a"), Bounce(title: "b", hour: 1)])
+        await phone.sync.sync()
+        #expect(phone.playlist.newCount == 1)
+
+        let now = Date.now
+        phone.sync.closed(at: now)
+        phone.sync.opened(at: now + 60) // a quick look at another app
+        #expect(phone.playlist.newCount == 1)
+        phone.sync.closed(at: now + 60)
+        phone.sync.opened(at: now + 3600)
+        #expect(phone.playlist.newCount == 0)
+    }
+
+    // MARK: Bad downloads
+
+    @Test(arguments: ["truncated", "wrong type", "not audio", "wrong length", "missing"])
+    func aBadDownloadNeverShowsUpAndIsRetried(kind: String) async throws {
+        let good = Bounce(title: "good", hour: 1)
+        var bad = Bounce(title: "bad", hour: 2)
+        var object = FakeS3.Object(body: song, contentType: "audio/mp4")
+        switch kind {
+        case "truncated": object.body = song.prefix(song.count / 2)
+        case "wrong type": object.contentType = "text/html"
+        case "not audio": object.body = Data(repeating: 7, count: song.count)
+        case "wrong length": bad.duration = Self.songLength + 5
+        default: object = .init(status: 403, body: Data("<Error><Code>AccessDenied</Code></Error>".utf8))
+        }
+        try upload([good, bad], replacing: [bad.objectKey: object])
+        let phone = launch()
+        await phone.sync.sync()
+        #expect(phone.titles == ["good v1.0"])
+        #expect(phone.sync.status == .synced)
+        #expect(phone.sync.problems.count == 1)
+        #expect(phone.sync.problems.first?.hasPrefix("bad v1.0: ") == true)
+        #expect(phone.sync.storageUsed == song.count)
+        #expect(launch().titles == ["good v1.0"])
+
+        try upload([good, Bounce(title: "bad", hour: 2)])
+        await phone.sync.sync()
+        #expect(phone.titles == ["bad v1.0", "good v1.0"])
+        #expect(phone.sync.problems.isEmpty)
+    }
+
+    @Test func aBadNewVersionLeavesTheOldOneInPlace() async throws {
+        try upload([Bounce(title: "a")])
+        let phone = launch()
+        await phone.sync.sync()
+        let next = Bounce(title: "a", version: "1.1", hour: 1)
+        try upload([next], replacing: [next.objectKey: .init(body: Data("oops".utf8), contentType: "audio/mp4")])
+        await phone.sync.sync()
+        #expect(phone.titles == ["a v1.0"])
+        #expect(phone.library.url(for: phone.playlist.tracks[0]) != nil)
+    }
+
+    @Test func neverAsksForAnUnexpectedKey() async throws {
+        try upload([Bounce(title: "a", key: "songs/../secrets.txt"), Bounce(title: "b")])
+        let phone = launch()
+        await phone.sync.sync()
+        #expect(phone.titles == ["b v1.0"])
+        #expect(phone.sync.problems.count == 1)
+        #expect(songRequests == [Bounce(title: "b").objectKey])
+    }
+
+    @Test func losingTheConnectionKeepsWhatArrived() async throws {
+        let second = Bounce(title: "b", hour: 2)
+        try upload([Bounce(title: "a", hour: 1), second], replacing: [second.objectKey: .init(error: .networkConnectionLost)])
+        let phone = launch()
+        await phone.sync.sync()
+        #expect(phone.sync.status == .offline)
+        #expect(launch().titles == ["a v1.0"])
+    }
+
+    @Test func aMissingFileIsDownloadedAgain() async throws {
+        try upload([Bounce(title: "a")])
+        let phone = launch()
+        await phone.sync.sync()
+        try FileManager.default.removeItem(at: #require(phone.library.url(for: phone.playlist.tracks[0])))
+        let next = launch()
+        #expect(next.titles.isEmpty)
+        await next.sync.sync()
+        #expect(next.titles == ["a v1.0"])
+    }
+
+    // MARK: Bad catalogs
+
+    @Test func aTrackGoneFromTheCatalogStaysAndIsMarked() async throws {
+        try upload([Bounce(title: "a", hour: 1), Bounce(title: "b", hour: 2)])
+        let phone = launch()
+        await phone.sync.sync()
+        try upload([Bounce(title: "b", hour: 2)]) // half gone, not more
+        await phone.sync.sync()
+        #expect(phone.sync.status == .synced)
+        #expect(phone.titles == ["b v1.0", "a v1.0"])
+        #expect(phone.playlist.tracks.map(phone.playlist.isOnMac) == [true, false])
+        #expect(phone.playlist.tracks.allSatisfy { phone.library.url(for: $0) != nil })
+
+        try upload([Bounce(title: "a", hour: 1), Bounce(title: "b", hour: 2)])
+        await phone.sync.sync()
+        #expect(phone.playlist.tracks.map(phone.playlist.isOnMac) == [true, true])
+    }
+
+    @Test func aCatalogThatLostMostTracksIsIgnored() async throws {
+        let all = ["a", "b", "c"].enumerated().map { Bounce(title: $1, hour: $0) }
+        try upload(all)
+        let phone = launch()
+        await phone.sync.sync()
+        for remaining in [[], [Bounce(title: "d", hour: 9)], [all[0], Bounce(title: "d", hour: 9)]] {
+            try upload(remaining)
+            await phone.sync.sync()
+            #expect(phone.sync.status == .failed(
+                "Ignored the Mac's list: \(remaining.first?.title == "a" ? 2 : 3) of 3 songs are missing from it"
+            ))
+            #expect(phone.titles == ["c v1.0", "b v1.0", "a v1.0"])
+            #expect(phone.playlist.tracks.allSatisfy(phone.playlist.isOnMac))
+        }
+    }
+
+    @Test func anUnreadableCatalogChangesNothing() async throws {
+        try upload([Bounce(title: "a")])
+        let phone = launch()
+        await phone.sync.sync()
+        FakeS3.serve(["catalog.json": .init(body: Data("{\"tracks\": [".utf8))], at: settings.host)
+        await phone.sync.sync()
+        #expect(phone.sync.status == .failed("The Mac's list couldn't be read"))
+        #expect(phone.titles == ["a v1.0"])
+    }
+
+    // MARK: S3 says no
+
+    @Test(arguments: [
+        ("InvalidAccessKeyId", "S3 doesn't know this access key ID"),
+        ("SignatureDoesNotMatch", "The secret access key is wrong"),
+        ("AccessDenied", "S3 refused access. Check the bucket and keys"),
+    ])
+    func explainsARefusal(code: String, message: String) async {
+        FakeS3.serve(
+            ["catalog.json": .init(status: 403, body: Data("<Error><Code>\(code)</Code></Error>".utf8))],
+            at: settings.host
+        )
+        let phone = launch()
+        await phone.sync.sync()
+        #expect(phone.sync.status == .failed(message))
+    }
+
+    /// A redirect could send the signed request to another server.
+    @Test func neverFollowsARedirect() async throws {
+        let elsewhere = "elsewhere-\(settings.bucket)"
+        FakeS3.serve(["catalog.json": .init(body: Data("{\"tracks\": []}".utf8))], at: elsewhere)
+        FakeS3.serve(
+            ["catalog.json": .init(status: 301, headers: ["Location": "https://\(elsewhere)/catalog.json"])],
+            at: settings.host
+        )
+        let phone = launch()
+        await phone.sync.sync()
+        #expect(phone.sync.status == .failed("Wrong region for this bucket"))
+        #expect(FakeS3.requests(at: elsewhere).isEmpty)
+    }
+
+    @Test func withoutSettingsItAsksForNothing() async {
+        let phone = launch()
+        phone.sync.disconnect()
+        await phone.sync.sync()
+        #expect(phone.sync.status == .notConnected)
+        #expect(FakeS3.requests(at: settings.host).isEmpty)
+    }
+
+    @Test func cellularIsOffByDefault() {
+        #expect(!launch().sync.allowCellular)
+    }
+}

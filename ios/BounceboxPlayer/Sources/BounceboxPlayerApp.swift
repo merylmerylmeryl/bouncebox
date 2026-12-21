@@ -2,16 +2,42 @@ import SwiftUI
 
 @main
 struct BounceboxPlayerApp: App {
-    @State private var model: PlayerModel
+    @State private var playlist: PlaylistModel
+    @State private var sync: SyncModel
+    /// True until the app first comes on screen, and while it's in the background.
+    @State private var isAway = true
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         AudioSession.configure()
-        _model = State(initialValue: PlayerModel(url: Bundle.main.url(forResource: "test", withExtension: "m4a")))
+        let (playlist, sync) = Self.makeModels()
+        _playlist = State(initialValue: playlist)
+        _sync = State(initialValue: sync)
+    }
+
+    private static func makeModels() -> (PlaylistModel, SyncModel) {
+        #if DEBUG
+        if Sample.isRequested { return Sample.app() }
+        #endif
+        let library = Library()
+        let playlist = PlaylistModel { library.url(for: $0) }
+        return (playlist, SyncModel(library: library, playlist: playlist, store: Keychain()))
     }
 
     var body: some Scene {
         WindowGroup {
-            PlayerView(model: model)
+            PlaylistScreen(playlist: playlist, sync: sync)
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            // Not on every .active: Control Center and call banners pass through .inactive.
+            if phase == .background {
+                isAway = true
+                sync.closed()
+            } else if isAway {
+                isAway = false
+                sync.opened()
+                Task { await sync.sync() }
+            }
         }
     }
 }

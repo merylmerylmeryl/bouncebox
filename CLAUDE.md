@@ -16,7 +16,7 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - **Night 4 (S3 + catalog): done.** AWS was set up with `scripts/aws-setup.sh`. First real upload (Dec 19):
   a real bounce uploaded as `songs/<random>.m4a`, with `audio/mp4`, SSE on and no Content-Disposition. The S3
   catalog matched the local one byte for byte, `Cache-Control: no-cache` was set, an unsigned request got 403,
-  and the downloaded file played back with the right duration. The daemon hasn't run on the real bounce folder yet.
+  and the downloaded file played back with the right duration.
 - **Night 5 (ntfy): done.** The real push was verified Dec 19 with `-test-notify`: it arrived on the phone, and
   tapping it played the song straight from S3. Each upload sends `<title> (<variant>) · v<version>` /
   `<artist> · Tap to play…`, and the tap opens a 15-minute presigned S3 link (a tampered signature gets 403).
@@ -30,20 +30,40 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - **Night 7 (run and harden): in progress.** `scripts/launchd.sh install|uninstall|status` builds to a fixed path
   and loads `local.bouncebox` (template `scripts/local.bouncebox.plist`), logging to `~/Library/Logs/bouncebox.log`.
   Verified Dec 19 with scratch-state probe jobs: launchd reads `~/Music/Logic/Bounces` with no prompt and no Full
-  Disk Access, and lsof/afinfo/afconvert work under launchd. Left: install for real, then the manual sleep, Wi-Fi
-  and reboot tests in `docs/running.md`.
+  Disk Access, and lsof/afinfo/afconvert work under launchd. Installed for real since Dec 19, and it delivered a real
+  bounce from the real folder. Left: the manual sleep, Wi-Fi and reboot tests in `docs/running.md`.
 
 - **iPhone player P1 (play one file): works on the phone (Dec 20).** `ios/BounceboxPlayer/` (see its README).
   11 Swift Testing tests pass on the iPhone 16 Pro Max simulator (iOS 27.3), and the README's 5 "verify it yourself"
   checks pass on a Release build. Installed on the owner's iPhone with a free Apple ID; the team and bundle ID
   live in the gitignored `Config/Local.xcconfig`. Disk space is tight on this Mac (about 4 GB free): the iOS
   simulator (about 9 GB) and the phone's DeviceSupport folder (12 GB) are both needed, so don't delete them.
+- **iPhone player P2 (the v1 screen): done in the simulator, installed on the phone (Dec 20); phone checks still to do.** Matches the mockup
+  (`ios/design/p2-side-by-side.png`, gitignored). The windows have since lost their black frames on purpose.
+  To check on the phone: the next song starting by itself while locked.
+- **iPhone player P3 (sync + safe downloads): done in the simulator against a fake S3 (Dec 20).** 58 unit and 4 UI tests pass, and so do
+  the README's 6 checks on a Release build. The owner connected the phone to the real bucket with the read-only key (Dec 20). To check on
+  the phone: offline playback, and a new bounce replacing the old version in place. Next: P4 (delete replaced files, and confirm version replacement on the phone).
 
 ## iPhone player (`ios/BounceboxPlayer/`)
 - XcodeGen: `project.yml` is the source of truth; the `.xcodeproj` and `Generated/Info.plist` are gitignored.
-- Only Apple frameworks, no packages, no networking until P3, no permissions beyond background audio. The owner
-  is wary of security: keep it that way, and keep the README's "Verify it yourself" checks passing.
+- Only Apple frameworks, no packages, no permissions beyond background audio. All networking stays in `S3Client.swift`: signed
+  GETs to the owner's bucket, redirects refused. The owner is wary of security: keep it that way, and keep the README's
+  "Verify it yourself" checks passing.
+- `SyncModel` runs a sync: `Library.accept(catalog)` plans it, then each song is downloaded, staged in `incoming/`, checked by
+  `SongCheck`, and only then installed and listed. Downloads go oldest first, because each arrival goes on top of the list.
+- `Library` never deletes a song or drops a track (P4 will delete replaced files). `library.json` is the local index.
+- Nothing is read at `init`: `opened()` loads the library, because iOS can prewarm the app while files are still locked.
+- `PlaylistModel.current` is what's in the player, which can be an older version than the list shows while it plays.
+- Tests and the `-sample` launch argument use `FakeS3` (one bucket per test). It, `Sample.swift` and the sample songs are left out
+  of Release builds by `EXCLUDED_SOURCE_FILE_NAMES` in `project.yml`.
 - `Resources/test.m4a` (the owner's song) and `Config/Local.xcconfig` (Team ID, bundle ID) are gitignored.
+- `PlaylistModel` owns the order (`PlayOrder`, pure and tested) and tells `PlayerModel` which song to load.
+  `PlayOrder.merge` holds the plan's rule: brand-new tracks go on top, known ones keep their places.
+- The background and cat PNGs are baked from `Art/*.svg` by `Art/render.sh`; edit the SVG, not the PNG.
+- Sample songs use the fake names, never the ones in `ios/design/`.
+- While a seek is under way, `PlayerModel` ignores AVPlayer's position reports (they're still the old position and made
+  the scrubber jump). Read `position`, not `player.currentTime()`. `PlayerSeekTests` guards this.
 - All seeks go through `Skip.target`, so nothing can seek below 0 or past the end.
 
 ## Layout

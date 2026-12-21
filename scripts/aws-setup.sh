@@ -91,7 +91,7 @@ else
   cat <<EOF
 
   Phone keys. Save these in your password manager now; AWS won't show the secret again.
-  They go into the app's settings in milestone P2. Don't put them on the Mac.
+  They go into the player app's settings. Don't put them on the Mac.
 
     Access key ID:     $key
     Secret access key: $secret
