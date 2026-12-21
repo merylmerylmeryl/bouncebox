@@ -34,8 +34,8 @@ Do these with the daemon installed, `tail -f` on the log, and the state query fr
 1. **Bounce while stopped.** `launchctl bootout gui/$(id -u)/local.bouncebox`, bounce in Logic, then
    `scripts/launchd.sh install`. Expect `new:` → `uploaded` → `notified` → `ready:` within about 20s of starting.
 2. **Wi-Fi off.** Turn Wi-Fi off, then bounce. Expect `… (attempt 1, retrying in 30s)`, then 1m, 2m, …
-   Turn Wi-Fi on. The next retry finishes it. There's no network-change trigger, so this can take up to the
-   current backoff.
+   Turn Wi-Fi on. The next retry finishes it. There's no network-change trigger, so this can take up to
+   5 minutes (the longest wait between tries). _(Dec 19: a real outage was retried and delivered.)_
 3. **Sleep with a queued bounce.** Wi-Fi off, bounce, wait for one failed attempt, Wi-Fi on, then sleep the
    Mac for more than 2 minutes. On wake, expect `woke after …: retrying 1 bounce now`.
    That first retry may fail because Wi-Fi hasn't reconnected yet. The wake also starts the backoff over, so the

@@ -299,8 +299,8 @@ func (s *DB) Save(j *Job) error {
 // RetryNow makes every queued bounce due immediately, for a restart or a
 // wake from sleep, and starts its backoff over. Wi-Fi often isn't back yet
 // when the first retry after a wake runs; resuming the old backoff would
-// then make the next try wait as long as an hour. It returns how many are
-// queued.
+// then make the next try wait minutes instead of 30s. It returns how many
+// are queued.
 func (s *DB) RetryNow() (int, error) {
 	res, err := s.db.Exec("UPDATE bounces SET next_try = '', attempts = 0 WHERE status IN " + queued)
 	if err != nil {

@@ -23,7 +23,7 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   `bouncebox://sync` is unused until the app exists.
 - **Night 6 (SQLite state + retry queue): done.** `state.db` replaced `seen.json`. A bounce is queued in the
   same transaction that marks it seen, and each step is saved as it finishes. A failure is retried with backoff
-  (30s doubling to a 1h cap, never dropped), and a restart or a wake from sleep retries right away and starts the backoff over. The S3 key is
+  (30s doubling to a 5 min cap, never dropped), and a restart or a wake from sleep retries right away and starts the backoff over. The S3 key is
   saved before the upload, so a retry overwrites the same object: no orphans. Checked end to end on a scratch
   folder (real lsof/afinfo/afconvert, no S3): a forced catalog-save failure was retried and finished after a restart.
   The wake retry hasn't been seen under a real sleep yet.

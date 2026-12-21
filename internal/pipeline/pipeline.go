@@ -75,15 +75,19 @@ type Queue interface {
 // the poll loop.
 const AttemptTimeout = 10 * time.Minute
 
+// MaxBackoff caps the wait between tries. Nothing tells the daemon that the
+// network is back, so this is also the longest a bounce sits after that.
+const MaxBackoff = 5 * time.Minute
+
 // Backoff is how long to wait after the nth failure in a row: 30s, doubling,
-// at most an hour. There's no give-up: a bounce is never dropped, and a
+// at most MaxBackoff. There's no give-up: a bounce is never dropped, and a
 // restart or wake retries right away.
 func Backoff(n int) time.Duration {
 	d := 30 * time.Second
-	for i := 1; i < n && d < time.Hour; i++ {
+	for i := 1; i < n && d < MaxBackoff; i++ {
 		d *= 2
 	}
-	return min(d, time.Hour)
+	return min(d, MaxBackoff)
 }
 
 // Work takes every due job as far as it can go, saving after each step.

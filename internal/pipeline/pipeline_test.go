@@ -317,14 +317,14 @@ func TestNoBucketDoesNotUpload(t *testing.T) {
 }
 
 func TestBackoff(t *testing.T) {
-	want := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute,
-		16 * time.Minute, 32 * time.Minute, time.Hour, time.Hour}
+	want := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute,
+		5 * time.Minute, 5 * time.Minute}
 	for i, w := range want {
 		if got := Backoff(i + 1); got != w {
 			t.Errorf("Backoff(%d) = %s, want %s", i+1, got, w)
 		}
 	}
-	if got := Backoff(1000); got != time.Hour {
+	if got := Backoff(1000); got != 5*time.Minute {
 		t.Errorf("Backoff(1000) = %s", got)
 	}
 }

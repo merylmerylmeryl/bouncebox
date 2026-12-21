@@ -5,7 +5,7 @@
 No AirDrop, no Files app, no cables, no Apple Music subscription. bouncebox is a small Go daemon that runs in
 the background on your Mac. It notices when Logic finishes writing a bounce and converts it to AAC. It uploads
 it to your own private S3 bucket and sends a push notification whose tap plays the song straight from S3, even
-with the phone locked.
+with the phone locked. A native iPhone player downloads each new version too, so your latest bounces play offline.
 
 ```
 Logic Pro ──bounce──▶ ~/Music/Logic/Bounces/
@@ -23,11 +23,13 @@ Logic Pro ──bounce──▶ ~/Music/Logic/Bounces/
    └───────── every step saved in SQLite and retried until done ─────┘
                            │
                            ▼
-             iPhone: notification → tap → plays
+     iPhone: notification → tap → plays
+             Bouncebox Player → syncs the catalog → plays offline
 ```
 
-**Status:** the Mac side is complete and runs in the background under launchd. A native iPhone player app (offline library,
-playlists that always point to a song's newest version) is next. See [Roadmap](#roadmap).
+**Status:** v1 works end to end on real bounces: the Mac daemon runs in the background under launchd, and the
+[iPhone player](#the-iphone-player) keeps the newest version of every song on the phone. For what might come later,
+see [Roadmap](#roadmap).
 
 ---
 
@@ -101,6 +103,18 @@ Stop with `Ctrl-C` first if step 5 is still running. Run `install` again after p
 good, run `scripts/launchd.sh uninstall`: it keeps your config, state and catalog. No Full Disk Access is needed
 to read `~/Music`.
 
+### 7. Install the iPhone player (optional)
+You need Xcode with the iOS platform and `brew install xcodegen`. A free Apple ID is enough, but then the app has to be
+reinstalled from Xcode every 7 days.
+```sh
+cd ios/BounceboxPlayer
+cp Config/Local.xcconfig.example Config/Local.xcconfig   # then add your Team ID and a bundle ID
+xcodegen generate
+open BounceboxPlayer.xcodeproj                           # pick your iPhone and press Run
+```
+In the app, tap **Connect** and enter the bucket, the region and the **phone's** read-only key from step 2. More in
+[the player's README](ios/BounceboxPlayer/README.md).
+
 ---
 
 ## Naming your bounces
@@ -133,6 +147,21 @@ A name that doesn't parse is **not uploaded**. It's logged as `unuploadable: …
 
 If Logic bounces a WAV and an MP3 of the same song together, only one is uploaded (compressed preferred).
 Re-bouncing the same name counts as a new upload, even if the audio is byte-for-byte identical.
+
+---
+
+## The iPhone player
+
+A SwiftUI app with one screen, "Latest bounces". It reads `catalog.json` from your bucket and downloads what's new.
+
+- **Always the newest version.** A new bounce takes over its song's place in the list and is marked NEW. The old file is
+  deleted only after the new one is checked.
+- **Plays offline and locked,** with lock-screen controls, −5 / +5 second skips, shuffle, and drag to reorder.
+- **Syncs** when you open it, when you pull the list down, and hourly while it's on screen. Wi-Fi only by default.
+- **Checks every download** (type, exact size, playable, right length) before it shows up as a song.
+- **Songs show up in the Files app** under readable names.
+- **Only Apple frameworks,** no third-party code, and no permissions beyond background audio. All networking is in one
+  file, and its README has checks you can run to confirm that.
 
 ---
 
@@ -203,7 +232,7 @@ because a crash can land between a step's effect and its save:
 - Publishing the catalog and sending the notification are tracked separately, so a retry redoes only what failed.
 - A bounce is queued in the same transaction that marks it seen, so it can't be dropped between those two writes.
 
-**Retries that fit a laptop.** Failures back off from 30s, doubling to a 1-hour cap, and a bounce is never given up on.
+**Retries that fit a laptop.** Failures back off from 30s, doubling to a 5-minute cap, and a bounce is never given up on.
 The daemon detects a wake from sleep by watching for a wall-clock gap between polls. On a wake or restart it
 retries everything immediately and **starts the backoff over**, because Wi-Fi is often still reconnecting at
 that first attempt.
@@ -224,7 +253,8 @@ re-reads the published catalog and skips anything it still lists. Bouncing an ol
 - With `hide_names: true`, notifications carry no song names, and a test enforces that.
 - No secrets in the repo: AWS keys live in a named profile, and the config file is gitignored.
 
-**Tested like it matters.** There are 96 tests and more test code than production code (about 2.6k vs 2.4k lines):
+**Tested like it matters.** The daemon has 106 tests and more test code than production code (about 2.8k vs 2.7k lines).
+The player has 74 unit tests, plus 4 UI tests that drive it in the simulator. On the Mac side:
 - The watcher runs on a fake clock with injected "busy" and "duration" hooks, so there are no `sleep`-based tests.
 - The S3 client is the real AWS SDK v2, pointed at an `httptest` fake.
 - Conversion tests run the real `afconvert` and `afinfo`.
@@ -253,6 +283,7 @@ internal/store/      S3 (AWS SDK v2) behind an interface, plus an in-memory fake
 internal/catalog/    catalog.json, the contract between Mac and phone
 internal/notify/     ntfy client
 internal/config/     strict YAML config
+ios/BounceboxPlayer/ the iPhone player (SwiftUI, XcodeGen)
 scripts/             AWS setup, LaunchAgent install
 docs/                design plan, Logic write traces, AWS setup, launchd runbook
 ```
@@ -261,11 +292,10 @@ The full design and the reasons behind it are in [docs/PLAN.md](docs/PLAN.md).
 ---
 
 ## Roadmap
-- **iPhone player (SwiftUI):** downloads new versions into its own offline library. Lock-screen and background
-  playback. Tracks grouped by artist with version history. Playlists that point at a *track*, so a new bounce
-  replaces the old version in every playlist automatically.
+- **Notifications from the player itself (APNs)** to replace ntfy, with the app's own icon. Tapping one opens the song
+  in the player. This needs a paid Apple Developer account ($99/year), so it's on hold and ntfy stays for now.
+- **More playlists:** several of your own, plus smart ones such as "This week" or "Instrumentals".
 - **No AWS keys on the phone:** a small Go Lambda that hands out presigned URLs.
-- **Native push (APNs)** to replace ntfy.
 
 ## Cost
 About 5 MB per song in S3, which comes to cents a month. ntfy.sh is free.
