@@ -47,9 +47,9 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
 - **iPhone player P4 (delete replaced files): done, confirmed on the phone (Dec 21).** A real new version replaced the old one, and the
   old file was gone from the player and the Files app. 74 unit and 4 UI tests pass, and so do the README's 6 checks on a Release build.
   The hourly check for new songs is unit-tested only. Files replaced before P4 weren't recorded, so they stay on the phone.
-- **S3 cleanup (delete replaced songs): live since Dec 21.** The Mac user has `s3:DeleteObject` on `songs/*` only, and the new daemon
-  is installed. A real new version dropped the two older ones from the catalog and queued their files. Still to confirm: that they're gone
-  from the real bucket once their links expire.
+- **S3 cleanup (delete replaced songs): done, confirmed on the real bucket (Dec 21).** The Mac user has `s3:DeleteObject` on `songs/*` only, and the new daemon
+  is installed. A real new version dropped the two older ones from the catalog, and their files were deleted 15 minutes later;
+  every song still listed kept its file. Tracks with leftover old versions are cleaned up at their next bounce.
 
 ## iPhone player (`ios/BounceboxPlayer/`)
 - XcodeGen: `project.yml` is the source of truth; the `.xcodeproj` and `Generated/Info.plist` are gitignored.
