@@ -32,8 +32,8 @@ to add under Full Disk Access. A rebuild changes the binary's signature, so the 
 Do these with the daemon installed, `tail -f` on the log, and the state query from CLAUDE.md in another tab.
 
 1. **Bounce while stopped.** `launchctl bootout gui/$(id -u)/local.bouncebox`, bounce in Logic, then
-   `scripts/launchd.sh install`. Expect `new:` → `uploaded` → `notified` → `ready:` within about 20s of starting.
-   _(Passed Dec 21: delivered 20s after the daemon started watching.)_
+   `scripts/launchd.sh install`. Expect `new:` → `uploaded` → `notified` → `ready:` within about 10s of starting.
+   _(Passed Dec 21, when the 10s twin window was still on: delivered 20s after the daemon started watching.)_
 2. **Wi-Fi off.** Turn Wi-Fi off, then bounce. Expect `… (attempt 1, retrying in 30s)`, then 1m, 2m, …
    Turn Wi-Fi on. The next retry finishes it. There's no network-change trigger, so this can take up to
    5 minutes (the longest wait between tries). _(Dec 19: a real outage was retried and delivered. Passed Dec 21: two failed tries, then delivered.)_

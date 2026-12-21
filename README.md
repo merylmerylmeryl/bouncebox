@@ -1,6 +1,6 @@
 # bouncebox
 
-**Bounce a song in Logic Pro, and about 20 seconds later your iPhone buzzes. One tap plays it.**
+**Bounce a song in Logic Pro, and about 10 seconds later your iPhone buzzes. One tap plays it.**
 
 No AirDrop, no Files app, no cables, no Apple Music subscription. bouncebox is a small Go daemon that runs in
 the background on your Mac. It notices when Logic finishes writing a bounce and converts it to AAC. It uploads
@@ -88,7 +88,7 @@ go run .
 ```
 You should see `s3: bucket … is reachable`, then `first run: recorded N existing files as already seen`. Files
 already in the folder are never uploaded. Now bounce something from Logic, named as described in
-[Naming your bounces](#naming-your-bounces). About 20 seconds after Logic finishes, the log prints `ready:` and
+[Naming your bounces](#naming-your-bounces). About 10 seconds after Logic finishes, the log prints `ready:` and
 your phone buzzes. Tap the notification to play the song.
 
 `go run . -test-notify` re-sends the notification for the newest upload, which is handy for checking the phone side.
@@ -148,7 +148,8 @@ A name that doesn't parse is **not uploaded**. It's logged as `unuploadable: …
 `unsorted` in the catalog, rather than guessed at. Typos can be fixed without renaming files: use
 `artist_aliases` and `title_aliases` in the config (see [config.example.yaml](config.example.yaml)).
 
-If Logic bounces a WAV and an MP3 of the same song together, only one is uploaded (compressed preferred).
+If you bounce a WAV and an MP3 of the same song together, run with `-twin 10s` (add it to `ProgramArguments` in
+`scripts/local.bouncebox.plist`): each bounce then waits 10 seconds for its twin, and only one is uploaded (compressed preferred).
 Re-bouncing the same name counts as a new upload, even if the audio is byte-for-byte identical.
 
 ---
@@ -185,7 +186,7 @@ A SwiftUI app with one screen, "Latest bounces". It reads `catalog.json` from yo
 Unknown keys are an error, so a typo can't be silently ignored.
 
 ### Flags
-`-dir` (default `~/Music/Logic/Bounces`), `-interval 2s`, `-stable 5s`, `-twin 10s`,
+`-dir` (default `~/Music/Logic/Bounces`), `-interval 2s`, `-stable 5s`, `-twin 0`,
 `-config`, `-state`, `-catalog` (all in `~/Library/Application Support/bouncebox/`), `-work ~/Library/Caches/bouncebox`,
 `-test-notify`.
 
@@ -273,7 +274,7 @@ The player has 75 unit tests, plus 5 UI tests that drive it in the simulator. On
 - The database runs in WAL mode, so you can query it while the daemon runs.
 
 **Measured on real hardware.** A 42 MB WAV converts to a 5 MB m4a in about 1 second. The phone is notified about
-20 seconds after Logic finishes: 5s stability, a 10s window to catch a WAV+MP3 twin, then convert and upload.
+10 seconds after Logic finishes: 5s stability, then convert and upload.
 
 ### Layout
 ```

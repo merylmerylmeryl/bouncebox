@@ -183,7 +183,7 @@ Downloads start on their own, with these guards:
 ## Components (Mac side)
 - **Watch folder:** `~/Music/Logic/Bounces` (Logic's default). Confirm that Logic keeps bouncing here across projects.
 - **Filter:** .wav .aif .aiff .mp3 .m4a .caf; skip names starting with `.`. Normalize to Unicode NFC.
-- **Twin grouping:** if a WAV and an MP3 of the same name arrive within 10s, upload one (prefer the compressed file).
+- **Twin grouping:** if a WAV and an MP3 of the same name arrive within the `-twin` window, upload one (prefer the compressed file). Off by default since Dec 21: I don't bounce both, and it added 10s to every bounce.
 - **Converter:** `/usr/bin/afconvert -f m4af -d aac@48000 -b 256000 in.wav out.m4a`; skip for .m4a/.mp3; temp dir, deleted on failure. (Verified Dec 18: 42 MB WAV → 5.0 MB m4a, plays on the phone.)
 - **Uploader:** AWS SDK for Go v2; key `songs/<random-id>.m4a`; Content-Type `audio/mp4`; no Content-Disposition. Bucket: Block Public Access on, encryption on. **No auto-expire lifecycle rule on songs**, since the player library depends on them (the catalog can be pruned deliberately later).
 - **Credentials:** write user (PutObject/GetObject on `songs/*` and `catalog.json`, plus ListBucket) for the Mac in `~/.aws/credentials`, named by `s3.profile` in `config.yaml`; separate read-only user for the phone. Never in the repo. Policies: `docs/aws-setup.md`.

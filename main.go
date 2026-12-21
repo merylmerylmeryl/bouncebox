@@ -44,7 +44,7 @@ func main() {
 	interval := flag.Duration("interval", 2*time.Second, "how often to poll the folder")
 	stable := flag.Duration("stable", 5*time.Second, "how long size and mtime must be unchanged")
 	statePath := flag.String("state", filepath.Join(support, "state.db"), "state database (seen files and retry queue)")
-	twin := flag.Duration("twin", 10*time.Second, "how long a ready file waits for a same-name twin (WAV+MP3)")
+	twin := flag.Duration("twin", 0, "how long a ready file waits for a same-name twin; use 10s if you bounce WAV and MP3 together")
 	work := flag.String("work", filepath.Join(home, "Library", "Caches", "bouncebox"), "folder for converted files")
 	cfgPath := flag.String("config", filepath.Join(support, "config.yaml"), "config file (artists, aliases, S3)")
 	catPath := flag.String("catalog", filepath.Join(support, "catalog.json"), "local catalog (source of truth)")

@@ -11,7 +11,8 @@ iPhone (via ntfy) that plays the file with one tap. Full plan and rationale:
   Non-ASCII names are unit-tested only (low priority).
 - **Night 2 (parser + aliases): done.** Checked against every real bounce name.
 - **Night 3 (convert + twins): done.** A real 42 MB WAV converts to a 5.0 MB m4a in about 1s, and
-  `ready:` prints about 19s after the file lands (5s stable, 10s twin window, poll slack).
+  `ready:` prints about 9s after the file is complete (5s stable, poll slack, convert, upload). The 10s twin window is off by default
+  since Dec 21, because the owner doesn't bounce WAV and MP3 together; `-twin 10s` turns it back on.
   Twin grouping is unit-tested only: how Logic writes WAV+MP3 together hasn't been traced yet.
 - **Night 4 (S3 + catalog): done.** AWS was set up with `scripts/aws-setup.sh`. First real upload (Dec 19):
   a real bounce uploaded as `songs/<random>.m4a`, with `audio/mp4`, SSE on and no Content-Disposition. The S3
@@ -131,7 +132,7 @@ go run .                      # watches ~/Music/Logic/Bounces
 go run . -test-notify         # push the newest catalog version to the phone, then exit
 scripts/launchd.sh install    # (re)build and run as a LaunchAgent; also status, uninstall (docs/running.md)
 ```
-Defaults: `-dir ~/Music/Logic/Bounces`, `-interval 2s`, `-stable 5s`, `-twin 10s`, `-work ~/Library/Caches/bouncebox`,
+Defaults: `-dir ~/Music/Logic/Bounces`, `-interval 2s`, `-stable 5s`, `-twin 0`, `-work ~/Library/Caches/bouncebox`,
 and in `~/Library/Application Support/bouncebox/`: `-config config.yaml` (required), `-state state.db`, `-catalog catalog.json`.
 
 ## Rules (from the plan; don't regress these)
