@@ -72,8 +72,8 @@ func TestParseRealNames(t *testing.T) {
 		{"____nova kite - u never call ;( - no vox - v1.3 12-07-26.wav", ok(nk, "u never call ;(", "no vox", 1, 3, day(12, 7))},
 		{"PAPER MOON - this is fine.wav", nil},
 		{"PAPER MOON - dadadadadadada.wav", nil},
-		{"vox - MAIN #31.aif", nil},
-		{"vox 8bit - shouty parts and final melody #66.aif", nil},
+		{"vox - TAKE #12.aif", nil},
+		{"vox 8bit - loud bits and last hook #48.aif", nil},
 	}
 	p := mustNew(t, Config{Artists: testArtists})
 	for _, c := range cases {

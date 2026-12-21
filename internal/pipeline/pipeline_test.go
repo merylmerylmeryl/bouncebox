@@ -278,7 +278,7 @@ func TestNoSongNamesInKeys(t *testing.T) {
 
 func TestUnparseableListedNotUploaded(t *testing.T) {
 	h := newHarness(t)
-	k := h.bounce("vox - MAIN #31.aif")
+	k := h.bounce("vox - TAKE #12.aif")
 	if got := h.work(); len(got) != 0 {
 		t.Fatalf("delivered = %v", got)
 	}
@@ -286,11 +286,11 @@ func TestUnparseableListedNotUploaded(t *testing.T) {
 		t.Errorf("keys = %v, want only the catalog", keys)
 	}
 	c := h.published()
-	if len(c.Tracks) != 0 || len(c.Unsorted) != 1 || c.Unsorted[0].Source != "vox - MAIN #31.aif" ||
+	if len(c.Tracks) != 0 || len(c.Unsorted) != 1 || c.Unsorted[0].Source != "vox - TAKE #12.aif" ||
 		c.Unsorted[0].Reason != "no known artist, no version" {
 		t.Errorf("catalog = %+v", c)
 	}
-	if !strings.Contains(h.logs.String(), "unuploadable: vox - MAIN #31.aif") {
+	if !strings.Contains(h.logs.String(), "unuploadable: vox - TAKE #12.aif") {
 		t.Errorf("logs = %s", h.logs.String())
 	}
 	if j := h.job(k); j.Status != state.Done || j.S3Key != "" {
@@ -665,7 +665,7 @@ func TestHideNamesKeepsSongOutOfNotification(t *testing.T) {
 func TestNoNotificationWithoutUpload(t *testing.T) {
 	h := newHarness(t)
 	n := h.withNotifier()
-	h.bounce("vox - MAIN #31.aif")
+	h.bounce("vox - TAKE #12.aif")
 	h.work()
 	h.store.Fail = failKeys("songs/", errors.New("network down"))
 	h.bounce("111 nova kite - PAPER MOON - v3.1 12-17-26.wav")

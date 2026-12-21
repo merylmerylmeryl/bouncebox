@@ -23,7 +23,7 @@ func TestSendJSON(t *testing.T) {
 
 	n := &Ntfy{Server: srv.URL + "/", Topic: "bouncebox-test"}
 	err := n.Send(context.Background(), Message{
-		Title: "u dont care ;( (no vox) · v1.6 ☆ café",
+		Title: "u never call ;( (no vox) · v1.6 ☆ café",
 		Body:  "Nova Kite · tap to play",
 		Click: "https://bucket.s3.amazonaws.com/songs/x.m4a?X-Amz-Signature=abc&X-Amz-Expires=900",
 		Tags:  []string{"musical_note"},
@@ -34,7 +34,7 @@ func TestSendJSON(t *testing.T) {
 	if path != "/" || ctype != "application/json" {
 		t.Errorf("path = %q, content type = %q", path, ctype)
 	}
-	if got["topic"] != "bouncebox-test" || got["title"] != "u dont care ;( (no vox) · v1.6 ☆ café" ||
+	if got["topic"] != "bouncebox-test" || got["title"] != "u never call ;( (no vox) · v1.6 ☆ café" ||
 		got["message"] != "Nova Kite · tap to play" || !strings.Contains(got["click"].(string), "X-Amz-Expires=900") {
 		t.Errorf("published %v", got)
 	}

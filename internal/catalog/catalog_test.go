@@ -117,8 +117,8 @@ func TestNewestSpellingWins(t *testing.T) {
 
 func TestUnsortedListedOnce(t *testing.T) {
 	c := New()
-	c.AddUnsorted(Unsorted{Source: "vox - MAIN #31.aif", Reason: "no known artist", Added: t0})
-	c.AddUnsorted(Unsorted{Source: "vox - MAIN #31.aif", Reason: "no known artist", Added: t0.Add(time.Hour)})
+	c.AddUnsorted(Unsorted{Source: "vox - TAKE #12.aif", Reason: "no known artist", Added: t0})
+	c.AddUnsorted(Unsorted{Source: "vox - TAKE #12.aif", Reason: "no known artist", Added: t0.Add(time.Hour)})
 	if len(c.Unsorted) != 1 || !c.Unsorted[0].Added.Equal(t0.Add(time.Hour)) {
 		t.Errorf("unsorted = %+v", c.Unsorted)
 	}
